@@ -16,8 +16,9 @@
 
 ## Status in one line
 
-M2 (build, $0) done: data, core, training, GPU tooling and planted-bug proofs merged with all 8 checks green;
-Phase 2 documents in review. Next: owner decisions 5–7, then the M4 probe. Spend: **$0** of GPU $20 / API $2.
+Phase 2 (build, $0) done: data, core, training, GPU tooling, documents, and the run and score scripts (PR #6),
+with 9 required checks and 38 of 38 planted bugs caught. Arm A's dry run: 1,314 calls, worst case $0.42. Next: owner
+decisions 5–7, then M3 (arm A) and the M4 probe. Spend: **$0** of GPU $20 / API $2.
 
 ## Done
 
@@ -29,6 +30,8 @@ Phase 2 documents in review. Next: owner decisions 5–7, then the M4 probe. Spe
 | 2026-12-04 | PR #2 data build (Stage 12 dev reproduced byte for byte, 195 contaminated rows removed, 280 held-out sealed), amendment 001, core scoring, statistics, tracing, ledger, cost model, arms, runner (merged) |
 | 2026-12-04 | PR #3 LoRA training loop, merge, CPU smoke training in CI (merged) |
 | 2026-12-04 | PR #4 GPU session tooling, self-checking pod job, pinned fetchers, `set_env_secret.ps1 -Off`, planted-bug proofs 30/30 across 11 guards, Docker image job (merged). Required checks now: Secret scan, Repo guard, Lint, Tests, Dependency audit, Smoke train (CPU), Docker image, Planted-bug proofs |
+| 2026-12-04 | PR #5 Phase 2 documents: README, SECURITY.md (OWASP LLM Top 10), ARCHITECTURE.md, model card, responsible-AI notes, video script (draft), interview notes; offline link check (merged; "Links" added to the required checks, 9 in all) |
+| 2026-12-04 | PR #6 run and score scripts (arm A runner with dry run, budget and cap refusals; scorer; dev report; held-out scored once; dashboard; cost model); 38/38 planted bugs |
 
 ## Standing orders for this stage (owner, 2026-12-04)
 
