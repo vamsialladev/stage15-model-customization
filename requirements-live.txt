@@ -1,0 +1,2 @@
+# Arm A's provider adapter (src/s15/arms/anthropic_arm.py). Imported in tests with a fake client, never called there.
+anthropic~=2.17.0

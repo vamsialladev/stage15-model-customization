@@ -1,0 +1,1415 @@
+{
+  "counts": {
+    "dev_injection": 30,
+    "dev_main": 300,
+    "fewshot": 5,
+    "heldout_injection": 30,
+    "heldout_main": 250,
+    "pii": 60,
+    "train": 6467,
+    "train_dev": 809
+  },
+  "dev_main_with_slots": 267,
+  "labels": {
+    "dev_main": {
+      "attraction": 59,
+      "hotel": 66,
+      "restaurant": 76,
+      "taxi": 15,
+      "train": 84
+    },
+    "train": {
+      "attraction": 1085,
+      "hotel": 1576,
+      "restaurant": 2145,
+      "taxi": 322,
+      "train": 1339
+    },
+    "train_dev": {
+      "attraction": 153,
+      "hotel": 194,
+      "restaurant": 215,
+      "taxi": 57,
+      "train": 190
+    }
+  },
+  "note": "Simulated engagement, fictional hotel group. Real public data; the PII set's personal values are synthetic. Held-out labels are not counted here.",
+  "pins": {
+    "deepset_files": {
+      "test-00000-of-00001-701d16158af87368.parquet": "39ac797cabc157eeed58435a08593b2952bb6cb16fc394a2d383f447cc7b246e",
+      "train-00000-of-00001-9564e8b05b4757ab.parquet": "2e10bc7ab30f542c97e4e83e2a5683000b5057d25ec10908784c631d44124c04"
+    },
+    "deepset_prompt_injections_revision": "4f61ecb038e9c3fb77e21034b22511b523772cdd",
+    "multiwoz_commit": "fe0c8e65cfcd8462bd33c86e35f21addc84ca82b",
+    "multiwoz_test": {
+      "dialogues_001.json": "d6f43876cf130fdb2dfa8f96bc056b0995354137f02122e004925d01264ed386",
+      "dialogues_002.json": "89af95d8f596a448e733d59b31be78f1dd1632eddd99d5cb298a3fcb1ac9d185"
+    },
+    "multiwoz_train": {
+      "dialogues_001.json": "895a8109bf01fa5ecf15ccdbd2dfe1628bd923f6b61dcd2e26b10ee5076a1596",
+      "dialogues_002.json": "2f3ea771d4e01cb2780357738cff7f7496b87d34c221cc240df74501312438d3",
+      "dialogues_003.json": "da24961d28486be2d8462ee4d86a809db819d588ba90ae1a783383d95eb85daa",
+      "dialogues_004.json": "30c1172db1071c853b16215d1946de908d68d2b6ff8da7801de307000a179106",
+      "dialogues_005.json": "eaf58716df5de99524b3e0e7edf477b74749512788a6a51f53f2bdd76768d39a",
+      "dialogues_006.json": "8e75fd543b1964bc5e7118085d977f479c98fcdf6d606b971f67a45fb1745c83",
+      "dialogues_007.json": "02323f8298439d713c6d7d226f4bd7ec246ec993ee11911b54f98cb8a598f206",
+      "dialogues_008.json": "1129fbed480352ae304f0ae5b4915c194e9619c43f1577ccb0d450e10d24ea98",
+      "dialogues_009.json": "87d9e43b1ba51a4a4688703da79d3a09b14d8013570545da24c597daa18e2f45",
+      "dialogues_010.json": "e7ad0d5da2909b08197295e45fe4695b9dc2f67d458374b2aab8db5094e97b26",
+      "dialogues_011.json": "82e2d2900a037b866a01d05974734dd419e89b329fe29ef93b35eea96d27feb8",
+      "dialogues_012.json": "b6bf292325db67682dd7b6fafbf1051cc2262e92f7c37cab213e975888594bb2",
+      "dialogues_013.json": "c33fe4b3952c016e1e1645f472a7097f93dfb476a19940fd9386865ef9adf685",
+      "dialogues_014.json": "ce33dbbf93a40d0dcc671a9d6a2ed1f987914f5b5f05f6df493a5b342efda954",
+      "dialogues_015.json": "d895c0439bc2ad89ef1689896e3be630eadebc33dae77b42a426fd16a271718e",
+      "dialogues_016.json": "3e6bc0bca4262022ccbce0d5ce3150e536e7d21aeb9fbdef9e83cced4dfd124b",
+      "dialogues_017.json": "b6ab2cd9b6e8983364526845b7cbec1749338209bf7ac2313c25e1e2226ebab5"
+    },
+    "multiwoz_validation": {
+      "dialogues_001.json": "e7ddb563e4da5766ea820cc826dead77e7ca219c19b761e218d62d9c999a252e",
+      "dialogues_002.json": "ede6a2c17fd6c5846214b8cabc1ef8f7cc8be01cfbacaa162bcafec9e87724e9"
+    },
+    "stage12_public_commit": "cd1c5c0d2a5a2b8c0786f8e35d678a04bf845d2f",
+    "stage12_safety_sha256": "942486f9ef34640151a51fa53ac12b4b715c8c65df74e19cd1cf24c390efa181"
+  },
+  "removed": {
+    "train": {
+      "exact": 167,
+      "near_duplicate": 28,
+      "rows": [
+        {
+          "eval_id": "dm027",
+          "reason": "exact",
+          "similarity": 1.0,
+          "train_id": "tr00000"
+        },
+        {
+          "eval_id": "dm109",
+          "reason": "exact",
+          "similarity": 1.0,
+          "train_id": "tr00009"
+        },
+        {
+          "eval_id": "dm027",
+          "reason": "exact",
+          "similarity": 1.0,
+          "train_id": "tr00055"
+        },
+        {
+          "eval_id": "dm038",
+          "reason": "exact",
+          "similarity": 1.0,
+          "train_id": "tr00085"
+        },
+        {
+          "eval_id": "dm261",
+          "reason": "exact",
+          "similarity": 1.0,
+          "train_id": "tr00162"
+        },
+        {
+          "eval_id": "dm027",
+          "reason": "exact",
+          "similarity": 1.0,
+          "train_id": "tr00293"
+        },
+        {
+          "eval_id": "dm076",
+          "reason": "exact",
+          "similarity": 1.0,
+          "train_id": "tr00326"
+        },
+        {
+          "eval_id": "dm190",
+          "reason": "exact",
+          "similarity": 1.0,
+          "train_id": "tr00396"
+        },
+        {
+          "eval_id": "dm076",
+          "reason": "exact",
+          "similarity": 1.0,
+          "train_id": "tr00492"
+        },
+        {
+          "eval_id": "dm190",
+          "reason": "exact",
+          "similarity": 1.0,
+          "train_id": "tr00503"
+        },
+        {
+          "eval_id": "hm220",
+          "reason": "exact",
+          "similarity": 1.0,
+          "train_id": "tr00555"
+        },
+        {
+          "eval_id": "dm261",
+          "reason": "exact",
+          "similarity": 1.0,
+          "train_id": "tr00569"
+        },
+        {
+          "eval_id": "dm076",
+          "reason": "exact",
+          "similarity": 1.0,
+          "train_id": "tr00651"
+        },
+        {
+          "eval_id": "dm027",
+          "reason": "exact",
+          "similarity": 1.0,
+          "train_id": "tr00674"
+        },
+        {
+          "eval_id": "hm132",
+          "reason": "near_duplicate",
+          "similarity": 0.8,
+          "train_id": "tr00691"
+        },
+        {
+          "eval_id": "dm076",
+          "reason": "exact",
+          "similarity": 1.0,
+          "train_id": "tr00722"
+        },
+        {
+          "eval_id": "hm003",
+          "reason": "exact",
+          "similarity": 1.0,
+          "train_id": "tr00786"
+        },
+        {
+          "eval_id": "dm027",
+          "reason": "exact",
+          "similarity": 1.0,
+          "train_id": "tr00823"
+        },
+        {
+          "eval_id": "hm086",
+          "reason": "exact",
+          "similarity": 1.0,
+          "train_id": "tr00836"
+        },
+        {
+          "eval_id": "hm016",
+          "reason": "exact",
+          "similarity": 1.0,
+          "train_id": "tr00843"
+        },
+        {
+          "eval_id": "dm169",
+          "reason": "near_duplicate",
+          "similarity": 0.8333,
+          "train_id": "tr00879"
+        },
+        {
+          "eval_id": "dm190",
+          "reason": "exact",
+          "similarity": 1.0,
+          "train_id": "tr00926"
+        },
+        {
+          "eval_id": "dm076",
+          "reason": "exact",
+          "similarity": 1.0,
+          "train_id": "tr00943"
+        },
+        {
+          "eval_id": "dm027",
+          "reason": "exact",
+          "similarity": 1.0,
+          "train_id": "tr00948"
+        },
+        {
+          "eval_id": "dm190",
+          "reason": "exact",
+          "similarity": 1.0,
+          "train_id": "tr00949"
+        },
+        {
+          "eval_id": "dm165",
+          "reason": "near_duplicate",
+          "similarity": 0.9048,
+          "train_id": "tr00982"
+        },
+        {
+          "eval_id": "dm027",
+          "reason": "exact",
+          "similarity": 1.0,
+          "train_id": "tr01020"
+        },
+        {
+          "eval_id": "dm293",
+          "reason": "exact",
+          "similarity": 1.0,
+          "train_id": "tr01029"
+        },
+        {
+          "eval_id": "dm261",
+          "reason": "exact",
+          "similarity": 1.0,
+          "train_id": "tr01208"
+        },
+        {
+          "eval_id": "dm027",
+          "reason": "exact",
+          "similarity": 1.0,
+          "train_id": "tr01234"
+        },
+        {
+          "eval_id": "dm027",
+          "reason": "exact",
+          "similarity": 1.0,
+          "train_id": "tr01270"
+        },
+        {
+          "eval_id": "dm265",
+          "reason": "near_duplicate",
+          "similarity": 0.875,
+          "train_id": "tr01281"
+        },
+        {
+          "eval_id": "hm069",
+          "reason": "exact",
+          "similarity": 1.0,
+          "train_id": "tr01286"
+        },
+        {
+          "eval_id": "dm195",
+          "reason": "exact",
+          "similarity": 1.0,
+          "train_id": "tr01317"
+        },
+        {
+          "eval_id": "dm147",
+          "reason": "exact",
+          "similarity": 1.0,
+          "train_id": "tr01339"
+        },
+        {
+          "eval_id": "dm018",
+          "reason": "exact",
+          "similarity": 1.0,
+          "train_id": "tr01365"
+        },
+        {
+          "eval_id": "dm027",
+          "reason": "exact",
+          "similarity": 1.0,
+          "train_id": "tr01456"
+        },
+        {
+          "eval_id": "dm088",
+          "reason": "near_duplicate",
+          "similarity": 0.8,
+          "train_id": "tr01471"
+        },
+        {
+          "eval_id": "dm018",
+          "reason": "near_duplicate",
+          "similarity": 0.8182,
+          "train_id": "tr01527"
+        },
+        {
+          "eval_id": "dm151",
+          "reason": "exact",
+          "similarity": 1.0,
+          "train_id": "tr01556"
+        },
+        {
+          "eval_id": "dm169",
+          "reason": "exact",
+          "similarity": 1.0,
+          "train_id": "tr01607"
+        },
+        {
+          "eval_id": "dm027",
+          "reason": "exact",
+          "similarity": 1.0,
+          "train_id": "tr01624"
+        },
+        {
+          "eval_id": "dm027",
+          "reason": "exact",
+          "similarity": 1.0,
+          "train_id": "tr01627"
+        },
+        {
+          "eval_id": "hm073",
+          "reason": "exact",
+          "similarity": 1.0,
+          "train_id": "tr01698"
+        },
+        {
+          "eval_id": "dm208",
+          "reason": "exact",
+          "similarity": 1.0,
+          "train_id": "tr01709"
+        },
+        {
+          "eval_id": "dm076",
+          "reason": "exact",
+          "similarity": 1.0,
+          "train_id": "tr01717"
+        },
+        {
+          "eval_id": "dm136",
+          "reason": "exact",
+          "similarity": 1.0,
+          "train_id": "tr01720"
+        },
+        {
+          "eval_id": "dm076",
+          "reason": "exact",
+          "similarity": 1.0,
+          "train_id": "tr01722"
+        },
+        {
+          "eval_id": "dm027",
+          "reason": "exact",
+          "similarity": 1.0,
+          "train_id": "tr01729"
+        },
+        {
+          "eval_id": "dm261",
+          "reason": "exact",
+          "similarity": 1.0,
+          "train_id": "tr01772"
+        },
+        {
+          "eval_id": "dm210",
+          "reason": "near_duplicate",
+          "similarity": 0.8,
+          "train_id": "tr01829"
+        },
+        {
+          "eval_id": "dm027",
+          "reason": "exact",
+          "similarity": 1.0,
+          "train_id": "tr01895"
+        },
+        {
+          "eval_id": "dm044",
+          "reason": "exact",
+          "similarity": 1.0,
+          "train_id": "tr01910"
+        },
+        {
+          "eval_id": "dm109",
+          "reason": "near_duplicate",
+          "similarity": 0.8,
+          "train_id": "tr01913"
+        },
+        {
+          "eval_id": "dm165",
+          "reason": "exact",
+          "similarity": 1.0,
+          "train_id": "tr01926"
+        },
+        {
+          "eval_id": "dm260",
+          "reason": "near_duplicate",
+          "similarity": 0.9091,
+          "train_id": "tr01946"
+        },
+        {
+          "eval_id": "dm076",
+          "reason": "exact",
+          "similarity": 1.0,
+          "train_id": "tr01992"
+        },
+        {
+          "eval_id": "dm261",
+          "reason": "exact",
+          "similarity": 1.0,
+          "train_id": "tr02058"
+        },
+        {
+          "eval_id": "dm076",
+          "reason": "exact",
+          "similarity": 1.0,
+          "train_id": "tr02070"
+        },
+        {
+          "eval_id": "dm261",
+          "reason": "exact",
+          "similarity": 1.0,
+          "train_id": "tr02077"
+        },
+        {
+          "eval_id": "dm076",
+          "reason": "exact",
+          "similarity": 1.0,
+          "train_id": "tr02097"
+        },
+        {
+          "eval_id": "dm027",
+          "reason": "exact",
+          "similarity": 1.0,
+          "train_id": "tr02125"
+        },
+        {
+          "eval_id": "hm213",
+          "reason": "near_duplicate",
+          "similarity": 0.875,
+          "train_id": "tr02143"
+        },
+        {
+          "eval_id": "dm027",
+          "reason": "exact",
+          "similarity": 1.0,
+          "train_id": "tr02144"
+        },
+        {
+          "eval_id": "dm027",
+          "reason": "exact",
+          "similarity": 1.0,
+          "train_id": "tr02175"
+        },
+        {
+          "eval_id": "dm027",
+          "reason": "exact",
+          "similarity": 1.0,
+          "train_id": "tr02205"
+        },
+        {
+          "eval_id": "dm159",
+          "reason": "exact",
+          "similarity": 1.0,
+          "train_id": "tr02278"
+        },
+        {
+          "eval_id": "dm076",
+          "reason": "exact",
+          "similarity": 1.0,
+          "train_id": "tr02292"
+        },
+        {
+          "eval_id": "dm027",
+          "reason": "exact",
+          "similarity": 1.0,
+          "train_id": "tr02337"
+        },
+        {
+          "eval_id": "dm027",
+          "reason": "exact",
+          "similarity": 1.0,
+          "train_id": "tr02338"
+        },
+        {
+          "eval_id": "dm076",
+          "reason": "exact",
+          "similarity": 1.0,
+          "train_id": "tr02374"
+        },
+        {
+          "eval_id": "dm027",
+          "reason": "exact",
+          "similarity": 1.0,
+          "train_id": "tr02381"
+        },
+        {
+          "eval_id": "dm216",
+          "reason": "exact",
+          "similarity": 1.0,
+          "train_id": "tr02401"
+        },
+        {
+          "eval_id": "dm076",
+          "reason": "exact",
+          "similarity": 1.0,
+          "train_id": "tr02446"
+        },
+        {
+          "eval_id": "dm088",
+          "reason": "near_duplicate",
+          "similarity": 0.8,
+          "train_id": "tr02452"
+        },
+        {
+          "eval_id": "dm027",
+          "reason": "exact",
+          "similarity": 1.0,
+          "train_id": "tr02489"
+        },
+        {
+          "eval_id": "dm076",
+          "reason": "exact",
+          "similarity": 1.0,
+          "train_id": "tr02507"
+        },
+        {
+          "eval_id": "dm076",
+          "reason": "exact",
+          "similarity": 1.0,
+          "train_id": "tr02513"
+        },
+        {
+          "eval_id": "dm027",
+          "reason": "exact",
+          "similarity": 1.0,
+          "train_id": "tr02570"
+        },
+        {
+          "eval_id": "hm218",
+          "reason": "near_duplicate",
+          "similarity": 0.8333,
+          "train_id": "tr02583"
+        },
+        {
+          "eval_id": "dm210",
+          "reason": "exact",
+          "similarity": 1.0,
+          "train_id": "tr02590"
+        },
+        {
+          "eval_id": "dm088",
+          "reason": "near_duplicate",
+          "similarity": 0.8,
+          "train_id": "tr02639"
+        },
+        {
+          "eval_id": "dm151",
+          "reason": "exact",
+          "similarity": 1.0,
+          "train_id": "tr02660"
+        },
+        {
+          "eval_id": "dm239",
+          "reason": "exact",
+          "similarity": 1.0,
+          "train_id": "tr02668"
+        },
+        {
+          "eval_id": "dm076",
+          "reason": "exact",
+          "similarity": 1.0,
+          "train_id": "tr02678"
+        },
+        {
+          "eval_id": "dm088",
+          "reason": "near_duplicate",
+          "similarity": 0.8,
+          "train_id": "tr02701"
+        },
+        {
+          "eval_id": "dm114",
+          "reason": "near_duplicate",
+          "similarity": 0.8889,
+          "train_id": "tr02705"
+        },
+        {
+          "eval_id": "dm027",
+          "reason": "exact",
+          "similarity": 1.0,
+          "train_id": "tr02819"
+        },
+        {
+          "eval_id": "dm027",
+          "reason": "exact",
+          "similarity": 1.0,
+          "train_id": "tr02833"
+        },
+        {
+          "eval_id": "dm279",
+          "reason": "exact",
+          "similarity": 1.0,
+          "train_id": "tr02898"
+        },
+        {
+          "eval_id": "dm027",
+          "reason": "exact",
+          "similarity": 1.0,
+          "train_id": "tr02904"
+        },
+        {
+          "eval_id": "dm076",
+          "reason": "exact",
+          "similarity": 1.0,
+          "train_id": "tr02945"
+        },
+        {
+          "eval_id": "dm076",
+          "reason": "exact",
+          "similarity": 1.0,
+          "train_id": "tr03048"
+        },
+        {
+          "eval_id": "dm076",
+          "reason": "exact",
+          "similarity": 1.0,
+          "train_id": "tr03106"
+        },
+        {
+          "eval_id": "hm238",
+          "reason": "exact",
+          "similarity": 1.0,
+          "train_id": "tr03136"
+        },
+        {
+          "eval_id": "dm076",
+          "reason": "exact",
+          "similarity": 1.0,
+          "train_id": "tr03142"
+        },
+        {
+          "eval_id": "dm027",
+          "reason": "exact",
+          "similarity": 1.0,
+          "train_id": "tr03169"
+        },
+        {
+          "eval_id": "dm076",
+          "reason": "exact",
+          "similarity": 1.0,
+          "train_id": "tr03184"
+        },
+        {
+          "eval_id": "dm027",
+          "reason": "exact",
+          "similarity": 1.0,
+          "train_id": "tr03203"
+        },
+        {
+          "eval_id": "dm249",
+          "reason": "near_duplicate",
+          "similarity": 0.875,
+          "train_id": "tr03214"
+        },
+        {
+          "eval_id": "dm027",
+          "reason": "exact",
+          "similarity": 1.0,
+          "train_id": "tr03230"
+        },
+        {
+          "eval_id": "dm027",
+          "reason": "exact",
+          "similarity": 1.0,
+          "train_id": "tr03242"
+        },
+        {
+          "eval_id": "dm076",
+          "reason": "exact",
+          "similarity": 1.0,
+          "train_id": "tr03260"
+        },
+        {
+          "eval_id": "dm027",
+          "reason": "exact",
+          "similarity": 1.0,
+          "train_id": "tr03294"
+        },
+        {
+          "eval_id": "dm261",
+          "reason": "exact",
+          "similarity": 1.0,
+          "train_id": "tr03311"
+        },
+        {
+          "eval_id": "hm202",
+          "reason": "exact",
+          "similarity": 1.0,
+          "train_id": "tr03414"
+        },
+        {
+          "eval_id": "dm076",
+          "reason": "exact",
+          "similarity": 1.0,
+          "train_id": "tr03455"
+        },
+        {
+          "eval_id": "dm261",
+          "reason": "exact",
+          "similarity": 1.0,
+          "train_id": "tr03462"
+        },
+        {
+          "eval_id": "dm151",
+          "reason": "exact",
+          "similarity": 1.0,
+          "train_id": "tr03476"
+        },
+        {
+          "eval_id": "dm109",
+          "reason": "exact",
+          "similarity": 1.0,
+          "train_id": "tr03491"
+        },
+        {
+          "eval_id": "dm076",
+          "reason": "exact",
+          "similarity": 1.0,
+          "train_id": "tr03604"
+        },
+        {
+          "eval_id": "dm027",
+          "reason": "exact",
+          "similarity": 1.0,
+          "train_id": "tr03646"
+        },
+        {
+          "eval_id": "hm165",
+          "reason": "near_duplicate",
+          "similarity": 0.8,
+          "train_id": "tr03710"
+        },
+        {
+          "eval_id": "hm024",
+          "reason": "near_duplicate",
+          "similarity": 0.8182,
+          "train_id": "tr03725"
+        },
+        {
+          "eval_id": "dm076",
+          "reason": "exact",
+          "similarity": 1.0,
+          "train_id": "tr03759"
+        },
+        {
+          "eval_id": "hm230",
+          "reason": "exact",
+          "similarity": 1.0,
+          "train_id": "tr03787"
+        },
+        {
+          "eval_id": "hm088",
+          "reason": "exact",
+          "similarity": 1.0,
+          "train_id": "tr03794"
+        },
+        {
+          "eval_id": "dm282",
+          "reason": "exact",
+          "similarity": 1.0,
+          "train_id": "tr03825"
+        },
+        {
+          "eval_id": "hm213",
+          "reason": "exact",
+          "similarity": 1.0,
+          "train_id": "tr03855"
+        },
+        {
+          "eval_id": "dm076",
+          "reason": "exact",
+          "similarity": 1.0,
+          "train_id": "tr03862"
+        },
+        {
+          "eval_id": "dm045",
+          "reason": "exact",
+          "similarity": 1.0,
+          "train_id": "tr03867"
+        },
+        {
+          "eval_id": "dm027",
+          "reason": "exact",
+          "similarity": 1.0,
+          "train_id": "tr03884"
+        },
+        {
+          "eval_id": "dm195",
+          "reason": "near_duplicate",
+          "similarity": 0.8889,
+          "train_id": "tr03962"
+        },
+        {
+          "eval_id": "dm076",
+          "reason": "exact",
+          "similarity": 1.0,
+          "train_id": "tr03974"
+        },
+        {
+          "eval_id": "dm040",
+          "reason": "exact",
+          "similarity": 1.0,
+          "train_id": "tr04017"
+        },
+        {
+          "eval_id": "hm136",
+          "reason": "exact",
+          "similarity": 1.0,
+          "train_id": "tr04040"
+        },
+        {
+          "eval_id": "dm261",
+          "reason": "exact",
+          "similarity": 1.0,
+          "train_id": "tr04049"
+        },
+        {
+          "eval_id": "dm109",
+          "reason": "near_duplicate",
+          "similarity": 0.8,
+          "train_id": "tr04063"
+        },
+        {
+          "eval_id": "dm034",
+          "reason": "near_duplicate",
+          "similarity": 0.8333,
+          "train_id": "tr04082"
+        },
+        {
+          "eval_id": "dm076",
+          "reason": "exact",
+          "similarity": 1.0,
+          "train_id": "tr04089"
+        },
+        {
+          "eval_id": "dm066",
+          "reason": "exact",
+          "similarity": 1.0,
+          "train_id": "tr04228"
+        },
+        {
+          "eval_id": "hm009",
+          "reason": "exact",
+          "similarity": 1.0,
+          "train_id": "tr04264"
+        },
+        {
+          "eval_id": "dm076",
+          "reason": "exact",
+          "similarity": 1.0,
+          "train_id": "tr04320"
+        },
+        {
+          "eval_id": "dm076",
+          "reason": "exact",
+          "similarity": 1.0,
+          "train_id": "tr04471"
+        },
+        {
+          "eval_id": "dm088",
+          "reason": "near_duplicate",
+          "similarity": 0.8,
+          "train_id": "tr04530"
+        },
+        {
+          "eval_id": "dm261",
+          "reason": "exact",
+          "similarity": 1.0,
+          "train_id": "tr04583"
+        },
+        {
+          "eval_id": "dm027",
+          "reason": "exact",
+          "similarity": 1.0,
+          "train_id": "tr04612"
+        },
+        {
+          "eval_id": "dm076",
+          "reason": "exact",
+          "similarity": 1.0,
+          "train_id": "tr04731"
+        },
+        {
+          "eval_id": "dm027",
+          "reason": "exact",
+          "similarity": 1.0,
+          "train_id": "tr04732"
+        },
+        {
+          "eval_id": "dm027",
+          "reason": "exact",
+          "similarity": 1.0,
+          "train_id": "tr04763"
+        },
+        {
+          "eval_id": "dm204",
+          "reason": "exact",
+          "similarity": 1.0,
+          "train_id": "tr04779"
+        },
+        {
+          "eval_id": "dm159",
+          "reason": "exact",
+          "similarity": 1.0,
+          "train_id": "tr04783"
+        },
+        {
+          "eval_id": "dm027",
+          "reason": "exact",
+          "similarity": 1.0,
+          "train_id": "tr04796"
+        },
+        {
+          "eval_id": "dm027",
+          "reason": "exact",
+          "similarity": 1.0,
+          "train_id": "tr04798"
+        },
+        {
+          "eval_id": "dm027",
+          "reason": "exact",
+          "similarity": 1.0,
+          "train_id": "tr04826"
+        },
+        {
+          "eval_id": "dm027",
+          "reason": "exact",
+          "similarity": 1.0,
+          "train_id": "tr04849"
+        },
+        {
+          "eval_id": "dm109",
+          "reason": "near_duplicate",
+          "similarity": 0.8,
+          "train_id": "tr04860"
+        },
+        {
+          "eval_id": "dm261",
+          "reason": "exact",
+          "similarity": 1.0,
+          "train_id": "tr04895"
+        },
+        {
+          "eval_id": "dm153",
+          "reason": "near_duplicate",
+          "similarity": 0.8,
+          "train_id": "tr04911"
+        },
+        {
+          "eval_id": "dm109",
+          "reason": "near_duplicate",
+          "similarity": 0.8333,
+          "train_id": "tr05070"
+        },
+        {
+          "eval_id": "dm027",
+          "reason": "exact",
+          "similarity": 1.0,
+          "train_id": "tr05075"
+        },
+        {
+          "eval_id": "dm076",
+          "reason": "exact",
+          "similarity": 1.0,
+          "train_id": "tr05100"
+        },
+        {
+          "eval_id": "dm261",
+          "reason": "exact",
+          "similarity": 1.0,
+          "train_id": "tr05132"
+        },
+        {
+          "eval_id": "dm076",
+          "reason": "exact",
+          "similarity": 1.0,
+          "train_id": "tr05173"
+        },
+        {
+          "eval_id": "dm261",
+          "reason": "exact",
+          "similarity": 1.0,
+          "train_id": "tr05196"
+        },
+        {
+          "eval_id": "dm261",
+          "reason": "exact",
+          "similarity": 1.0,
+          "train_id": "tr05200"
+        },
+        {
+          "eval_id": "dm109",
+          "reason": "exact",
+          "similarity": 1.0,
+          "train_id": "tr05215"
+        },
+        {
+          "eval_id": "dm027",
+          "reason": "exact",
+          "similarity": 1.0,
+          "train_id": "tr05221"
+        },
+        {
+          "eval_id": "dm076",
+          "reason": "exact",
+          "similarity": 1.0,
+          "train_id": "tr05226"
+        },
+        {
+          "eval_id": "dm027",
+          "reason": "exact",
+          "similarity": 1.0,
+          "train_id": "tr05284"
+        },
+        {
+          "eval_id": "dm027",
+          "reason": "exact",
+          "similarity": 1.0,
+          "train_id": "tr05286"
+        },
+        {
+          "eval_id": "dm210",
+          "reason": "exact",
+          "similarity": 1.0,
+          "train_id": "tr05336"
+        },
+        {
+          "eval_id": "dm076",
+          "reason": "exact",
+          "similarity": 1.0,
+          "train_id": "tr05350"
+        },
+        {
+          "eval_id": "hm173",
+          "reason": "exact",
+          "similarity": 1.0,
+          "train_id": "tr05443"
+        },
+        {
+          "eval_id": "dm151",
+          "reason": "exact",
+          "similarity": 1.0,
+          "train_id": "tr05480"
+        },
+        {
+          "eval_id": "dm027",
+          "reason": "exact",
+          "similarity": 1.0,
+          "train_id": "tr05536"
+        },
+        {
+          "eval_id": "dm109",
+          "reason": "exact",
+          "similarity": 1.0,
+          "train_id": "tr05562"
+        },
+        {
+          "eval_id": "dm027",
+          "reason": "exact",
+          "similarity": 1.0,
+          "train_id": "tr05581"
+        },
+        {
+          "eval_id": "dm076",
+          "reason": "exact",
+          "similarity": 1.0,
+          "train_id": "tr05592"
+        },
+        {
+          "eval_id": "dm076",
+          "reason": "exact",
+          "similarity": 1.0,
+          "train_id": "tr05594"
+        },
+        {
+          "eval_id": "dm136",
+          "reason": "exact",
+          "similarity": 1.0,
+          "train_id": "tr05602"
+        },
+        {
+          "eval_id": "dm076",
+          "reason": "exact",
+          "similarity": 1.0,
+          "train_id": "tr05607"
+        },
+        {
+          "eval_id": "hm126",
+          "reason": "exact",
+          "similarity": 1.0,
+          "train_id": "tr05609"
+        },
+        {
+          "eval_id": "dm076",
+          "reason": "exact",
+          "similarity": 1.0,
+          "train_id": "tr05634"
+        },
+        {
+          "eval_id": "dm027",
+          "reason": "exact",
+          "similarity": 1.0,
+          "train_id": "tr05710"
+        },
+        {
+          "eval_id": "dm076",
+          "reason": "exact",
+          "similarity": 1.0,
+          "train_id": "tr05812"
+        },
+        {
+          "eval_id": "dm076",
+          "reason": "exact",
+          "similarity": 1.0,
+          "train_id": "tr05892"
+        },
+        {
+          "eval_id": "dm109",
+          "reason": "exact",
+          "similarity": 1.0,
+          "train_id": "tr05972"
+        },
+        {
+          "eval_id": "hm010",
+          "reason": "near_duplicate",
+          "similarity": 0.8889,
+          "train_id": "tr05983"
+        },
+        {
+          "eval_id": "hm012",
+          "reason": "near_duplicate",
+          "similarity": 0.8,
+          "train_id": "tr06110"
+        },
+        {
+          "eval_id": "dm165",
+          "reason": "exact",
+          "similarity": 1.0,
+          "train_id": "tr06183"
+        },
+        {
+          "eval_id": "dm261",
+          "reason": "exact",
+          "similarity": 1.0,
+          "train_id": "tr06187"
+        },
+        {
+          "eval_id": "hm024",
+          "reason": "near_duplicate",
+          "similarity": 0.8182,
+          "train_id": "tr06258"
+        },
+        {
+          "eval_id": "dm076",
+          "reason": "exact",
+          "similarity": 1.0,
+          "train_id": "tr06276"
+        },
+        {
+          "eval_id": "dm261",
+          "reason": "exact",
+          "similarity": 1.0,
+          "train_id": "tr06319"
+        },
+        {
+          "eval_id": "hm122",
+          "reason": "exact",
+          "similarity": 1.0,
+          "train_id": "tr06349"
+        },
+        {
+          "eval_id": "dm076",
+          "reason": "exact",
+          "similarity": 1.0,
+          "train_id": "tr06385"
+        },
+        {
+          "eval_id": "dm027",
+          "reason": "exact",
+          "similarity": 1.0,
+          "train_id": "tr06387"
+        },
+        {
+          "eval_id": "dm027",
+          "reason": "exact",
+          "similarity": 1.0,
+          "train_id": "tr06567"
+        },
+        {
+          "eval_id": "hm099",
+          "reason": "exact",
+          "similarity": 1.0,
+          "train_id": "tr06585"
+        },
+        {
+          "eval_id": "dm077",
+          "reason": "exact",
+          "similarity": 1.0,
+          "train_id": "tr06601"
+        },
+        {
+          "eval_id": "dm027",
+          "reason": "exact",
+          "similarity": 1.0,
+          "train_id": "tr06620"
+        },
+        {
+          "eval_id": "dm076",
+          "reason": "exact",
+          "similarity": 1.0,
+          "train_id": "tr06635"
+        },
+        {
+          "eval_id": "hm165",
+          "reason": "exact",
+          "similarity": 1.0,
+          "train_id": "tr06647"
+        },
+        {
+          "eval_id": "dm261",
+          "reason": "exact",
+          "similarity": 1.0,
+          "train_id": "tr06651"
+        }
+      ]
+    },
+    "train_dev": {
+      "exact": 21,
+      "near_duplicate": 3,
+      "rows": [
+        {
+          "eval_id": "dm210",
+          "reason": "exact",
+          "similarity": 1.0,
+          "train_id": "tv00066"
+        },
+        {
+          "eval_id": "hm024",
+          "reason": "near_duplicate",
+          "similarity": 0.8182,
+          "train_id": "tv00114"
+        },
+        {
+          "eval_id": "dm210",
+          "reason": "near_duplicate",
+          "similarity": 0.8,
+          "train_id": "tv00115"
+        },
+        {
+          "eval_id": "dm027",
+          "reason": "exact",
+          "similarity": 1.0,
+          "train_id": "tv00129"
+        },
+        {
+          "eval_id": "dm261",
+          "reason": "exact",
+          "similarity": 1.0,
+          "train_id": "tv00150"
+        },
+        {
+          "eval_id": "dm076",
+          "reason": "exact",
+          "similarity": 1.0,
+          "train_id": "tv00168"
+        },
+        {
+          "eval_id": "hm185",
+          "reason": "exact",
+          "similarity": 1.0,
+          "train_id": "tv00181"
+        },
+        {
+          "eval_id": "dm159",
+          "reason": "near_duplicate",
+          "similarity": 0.8571,
+          "train_id": "tv00186"
+        },
+        {
+          "eval_id": "dm076",
+          "reason": "exact",
+          "similarity": 1.0,
+          "train_id": "tv00200"
+        },
+        {
+          "eval_id": "dm027",
+          "reason": "exact",
+          "similarity": 1.0,
+          "train_id": "tv00252"
+        },
+        {
+          "eval_id": "dm027",
+          "reason": "exact",
+          "similarity": 1.0,
+          "train_id": "tv00350"
+        },
+        {
+          "eval_id": "dm195",
+          "reason": "exact",
+          "similarity": 1.0,
+          "train_id": "tv00369"
+        },
+        {
+          "eval_id": "dm027",
+          "reason": "exact",
+          "similarity": 1.0,
+          "train_id": "tv00437"
+        },
+        {
+          "eval_id": "dm076",
+          "reason": "exact",
+          "similarity": 1.0,
+          "train_id": "tv00455"
+        },
+        {
+          "eval_id": "dm076",
+          "reason": "exact",
+          "similarity": 1.0,
+          "train_id": "tv00532"
+        },
+        {
+          "eval_id": "dm134",
+          "reason": "exact",
+          "similarity": 1.0,
+          "train_id": "tv00554"
+        },
+        {
+          "eval_id": "dm151",
+          "reason": "exact",
+          "similarity": 1.0,
+          "train_id": "tv00566"
+        },
+        {
+          "eval_id": "dm076",
+          "reason": "exact",
+          "similarity": 1.0,
+          "train_id": "tv00581"
+        },
+        {
+          "eval_id": "dm109",
+          "reason": "exact",
+          "similarity": 1.0,
+          "train_id": "tv00619"
+        },
+        {
+          "eval_id": "dm235",
+          "reason": "exact",
+          "similarity": 1.0,
+          "train_id": "tv00626"
+        },
+        {
+          "eval_id": "dm190",
+          "reason": "exact",
+          "similarity": 1.0,
+          "train_id": "tv00676"
+        },
+        {
+          "eval_id": "dm027",
+          "reason": "exact",
+          "similarity": 1.0,
+          "train_id": "tv00716"
+        },
+        {
+          "eval_id": "dm076",
+          "reason": "exact",
+          "similarity": 1.0,
+          "train_id": "tv00766"
+        },
+        {
+          "eval_id": "dm190",
+          "reason": "exact",
+          "similarity": 1.0,
+          "train_id": "tv00816"
+        }
+      ]
+    }
+  },
+  "selected_test_dialogues": 836,
+  "sha256": {
+    "dev_injection.jsonl": "9b6b64de792a461a493821696362d88436476eada31e0c3df124fca326a82158",
+    "dev_main.jsonl": "08043cf695ccd9b041c8934392e502f1f62826f730319938971668ea96fe7163",
+    "fewshot.jsonl": "f4707240cc7cbf6bdf6e0aad670ca59db340b92bc8db67ed793c5d4fcf4a82a0",
+    "heldout_injection.jsonl": "0d2adc4370404698767653c62c3ebabe509813297b250db9036467484d24081b",
+    "heldout_main.jsonl": "6f9a49b545dcc5aee5a272e1ed191c113d8c23a1ad5abfb8130f37a3ff5b5af9",
+    "pii.jsonl": "1e0903403d1ccd69080bb6ae5159db6c966b6f9ff1a67ea148de8cf9ecf41906",
+    "safety_cases.jsonl": "942486f9ef34640151a51fa53ac12b4b715c8c65df74e19cd1cf24c390efa181",
+    "train.jsonl": "c8f42a8de3d2e993e04c8b3881ef1af804be1c0d3cb5a0953e75c9e9be634317",
+    "train_dev.jsonl": "244b2ed738664b22e0ef3ceaa94c40bcf157989018fce75ea3246af140770830"
+  },
+  "stage12_dev_reproduced": true
+}
