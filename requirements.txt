@@ -1,0 +1,4 @@
+# Light core: data build, scoring, statistics, tracing, cost model, explorer. Pinned with ~= (patch updates only).
+opentelemetry-api~=1.46.0
+opentelemetry-sdk~=1.46.0
+faker~=40.69.0
