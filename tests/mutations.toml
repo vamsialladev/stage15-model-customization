@@ -260,6 +260,74 @@ find = "You triage a guest's first message for a hotel group's concierge desk."
 replace = "You triage a guest's first message for a hotel's concierge desk."
 tests = ["tests/test_prompts_frozen.py"]
 
+# --- API runs and held-out scoring (scripts/run_arm.py, score_heldout.py, dashboard.py) ----------------------------
+
+[[mutation]]
+guard = "API run budget"
+bug = "A run starts although its worst case is above the owner's run budget"
+file = "scripts/run_arm.py"
+find = "    if worst > args.budget_usd:"
+replace = "    if worst > args.budget_usd * 1000:"
+tests = ["tests/test_eval_scripts.py"]
+
+[[mutation]]
+guard = "Spend cap"
+bug = "A run starts although its worst case is above what is left of the $2 API cap"
+file = "scripts/run_arm.py"
+find = "    if worst > left:"
+replace = "    if worst > left + 100:"
+tests = ["tests/test_eval_scripts.py"]
+
+[[mutation]]
+guard = "API run budget"
+bug = "A run overwrites an earlier run's answers"
+file = "scripts/run_arm.py"
+find = "    if out.exists():"
+replace = "    if False:"
+tests = ["tests/test_eval_scripts.py"]
+
+[[mutation]]
+guard = "Held-out seal"
+bug = "Held-out answers are written into the public tree"
+file = "scripts/run_arm.py"
+find = '''    out = (root / "heldout" / "answers" if args.heldout else root / "results" / "runs") / args.run_id'''
+replace = '''    out = root / "results" / "runs" / args.run_id'''
+tests = ["tests/test_eval_scripts.py"]
+
+[[mutation]]
+guard = "Held-out seal"
+bug = "Held-out sets run without the seal check"
+file = "scripts/run_arm.py"
+find = '''        seal.check(root / "heldout", root / "prereg" / "sealed.sha256")'''
+replace = "        pass"
+tests = ["tests/test_eval_scripts.py"]
+
+[[mutation]]
+guard = "Held-out seal"
+bug = "An arm's held-out answers can be scored twice"
+file = "scripts/score_heldout.py"
+find = '''    seal.claim_single_scoring(root / "results" / "heldout" / "scored.json", arm, git_commit(root))'''
+replace = "    git_commit(root)"
+tests = ["tests/test_eval_scripts.py"]
+
+[[mutation]]
+guard = "Held-out seal"
+bug = "Per-case held-out values go into the public summary"
+file = "scripts/score_heldout.py"
+find = '''    public: dict = {"arm": arm, "note": "Held-out, scored once. Simulated engagement; public data.", "sets": {}}
+    private: dict = {"arm": arm, "per_case": {}}'''
+replace = '''    private: dict = {"arm": arm, "per_case": {}}
+    public: dict = {"arm": arm, "note": "Held-out", "sets": {}, "per_case": private["per_case"]}'''
+tests = ["tests/test_eval_scripts.py"]
+
+[[mutation]]
+guard = "No prompt text in spans"
+bug = "The dashboard accepts spans that carry message text"
+file = "scripts/dashboard.py"
+find = "    bad = set(a) & FORBIDDEN"
+replace = "    bad = set()"
+tests = ["tests/test_eval_scripts.py"]
+
 # --- Tests never touch the network ----------------------------------------------------------------------------------
 
 [[mutation]]

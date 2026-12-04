@@ -24,6 +24,12 @@ All notable changes to this project are documented here. The format follows
 - Phase 2 documents: README (portfolio order, results "not measured yet"), SECURITY.md (threat model, OWASP LLM Top
   10), ARCHITECTURE.md (Mermaid), model card, responsible-AI notes (NIST AI RMF, EU AI Act), video script (draft),
   interview notes, CONTRIBUTING, `.env.example`, Makefile; offline link check in CI.
+- Run and score (M2c): `scripts/run_arm.py` (arm A, `--dry-run`, refuses above the run budget or the cap left,
+  writes each run once, held-out answers only to the private store), `src/s15/evaluation.py` (scores raw answers,
+  so a fixed scorer re-scores old runs), `scripts/report.py` (dev report with 95% intervals; refuses held-out),
+  `scripts/score_heldout.py` (seal check, scored once, public summary without per-case values),
+  `scripts/dashboard.py` (cost and latency from spans; refuses spans with text), `scripts/cost_model.py`
+  (scenarios, break-even). Eight more planted bugs (38 in all).
 
 ### Fixed
 
