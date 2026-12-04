@@ -1,0 +1,54 @@
+# Guards that run on every push and pull request, before any code exists:
+# - Secret scan: gitleaks over the full history (same pinned image as Stages 10 and 12).
+# - Repo guard: no held-out file is ever tracked; the pre-registration files match their pinned hashes.
+# Simulated engagement for a fictional hotel group.
+name: Guard
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: guard-${{ github.ref }}
+  cancel-in-progress: true
+
+defaults:
+  run:
+    shell: bash -eo pipefail {0}
+
+jobs:
+  secret-scan:
+    name: Secret scan
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+      - name: gitleaks over the full history
+        run: docker run --rm -v "$PWD:/repo" ghcr.io/gitleaks/gitleaks:v8.30.1 git /repo --redact --no-banner
+
+  repo-guard:
+    name: Repo guard
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v7
+      - name: No held-out file is tracked
+        run: |
+          tracked="$(git ls-files | grep -E '(^|/)(sealed|heldout)/' || true)"
+          if [ -n "$tracked" ]; then
+            echo "STOP: held-out files are tracked:"; echo "$tracked"; exit 1
+          fi
+          echo "no held-out file tracked"
+      - name: Pre-registration files match their pins
+        run: |
+          if [ -f prereg/pins.sha256 ]; then
+            sha256sum --check --strict prereg/pins.sha256
+          else
+            echo "no pins yet"
+          fi

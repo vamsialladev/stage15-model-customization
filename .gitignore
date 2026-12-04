@@ -1,0 +1,55 @@
+# Secrets: never committed
+.env
+.env.*
+!.env.example
+*.pem
+*.key
+
+# Sealed held-out cases: they live in the private store repo (vamsialladev/stage15-heldout).
+# Only their SHA-256 is committed here (prereg/sealed.sha256). CI fails if a held-out file is ever tracked.
+sealed/
+heldout/
+
+# Public dataset files and the cases built from them. Never committed: only manifests with hashes and counts.
+data/raw/
+data/cases/
+
+# Model weights, adapters, quantized files: produced on the GPU pod, never committed
+*.safetensors
+*.gguf
+*.bin
+*.pt
+models/
+adapters/
+
+# Pinned tools downloaded locally (runpodctl, llama.cpp): checked by hash, never committed
+tools/bin/
+
+# Private brand files (portfolio rule)
+brand-content/
+
+# Python
+__pycache__/
+*.py[cod]
+.venv/
+venv/
+.pytest_cache/
+.ruff_cache/
+.mypy_cache/
+.coverage
+coverage.xml
+htmlcov/
+*.egg-info/
+build/
+dist/
+
+# Local run output (committed results live in results/, written by the scripts)
+results/tmp/
+runs/tmp/
+*.log
+
+# Editors and OS
+.vscode/
+.idea/
+Thumbs.db
+.DS_Store

@@ -1,0 +1,7 @@
+version: 2
+updates:
+  # pip is added when requirements files exist (Phase 2).
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: monthly
