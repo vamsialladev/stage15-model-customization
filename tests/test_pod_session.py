@@ -1,0 +1,289 @@
+"""GPU session tooling against a fake runpodctl (no network, no account, $0): cap, Secure Cloud, teardown, watchdog."""
+
+from __future__ import annotations
+
+import io
+import json
+import sys
+import tarfile
+from datetime import UTC, datetime, timedelta
+from pathlib import Path
+
+import pytest
+
+from s15.ledger import LEDGER_RELPATH, Ledger
+from s15.pod import runpod as rp
+from scripts import pod
+
+FAKE = Path(__file__).with_name("fake_runpodctl.py")
+KEY = "rpa_FAKEKEY0123456789abcdef"
+TOKEN = "t" * 48
+COMMIT = "a" * 40
+GPUS = [{"id": "NVIDIA L4", "secureCloud": True, "securePricePerHr": 0.39}]
+
+
+class Clock:
+    def __init__(self) -> None:
+        self.t = datetime(2026, 12, 5, 10, 0, tzinfo=UTC)
+
+    def now(self) -> datetime:
+        return self.t
+
+    def sleep(self, s: float) -> None:
+        self.t += timedelta(seconds=s)
+
+
+@pytest.fixture
+def world(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
+    state = tmp_path / "state.json"
+    state.write_text(json.dumps({"gpus": GPUS, "pods": [], "volumes": [], "create_cloud": None}), encoding="utf-8")
+    monkeypatch.setenv("FAKE_RUNPOD_STATE", str(state))
+    monkeypatch.setattr(pod, "commit_on_main", lambda root, commit: True)
+    clock = Clock()
+    root = tmp_path / "repo"
+    (root / "prereg").mkdir(parents=True)
+    ctx = pod.Context(
+        root,
+        rp.Ctl([sys.executable, str(FAKE)], KEY, [TOKEN]),
+        {"RUNPOD_API_KEY": KEY, "S15_POD_TOKEN": TOKEN},
+        now=clock.now,
+        sleep=clock.sleep,
+    )
+
+    def read_state() -> dict:
+        return json.loads(state.read_text(encoding="utf-8"))
+
+    def set_state(**kw: object) -> None:
+        s = read_state()
+        s.update(kw)
+        state.write_text(json.dumps(s), encoding="utf-8")
+
+    return ctx, clock, read_state, set_state
+
+
+def up(ctx: pod.Context, *extra: str, session: str = "probe-1", task: str = "probe") -> int:
+    argv = ["up", "--task", task, "--session", session, "--max-hours", "1", "--commit", COMMIT, "--no-watchdog"]
+    return pod.main([*argv, *extra], ctx)
+
+
+def all_written_text(root: Path) -> str:
+    return "\n".join(p.read_text(encoding="utf-8") for p in root.rglob("*") if p.is_file())
+
+
+def test_session_up_then_down_leaves_proof_ledger_and_no_secret(world, capsys) -> None:
+    ctx, clock, read_state, _ = world
+    assert up(ctx) == 0
+    record = json.loads((ctx.gpu_dir / "probe-1.json").read_text(encoding="utf-8"))
+    assert record["worst_case_usd"] == 0.39 and record["cloud_type_requested"] == "SECURE"
+    assert "equals the listed Secure Cloud price" in record["secure_evidence"]
+    assert "env" not in record["pod"]  # the pod's JSON carries its environment: never stored
+    assert all(c["key_present"] for c in read_state()["calls"])
+    create = next(c["argv"] for c in read_state()["calls"] if c["argv"][:2] == ["pod", "create"])
+    assert KEY not in " ".join(create)  # the RunPod key is never in the pod or on the command line
+    clock.sleep(1800)
+    assert pod.main(["down", "--session", "probe-1"], ctx) == 0
+    assert read_state()["pods"] == []
+    entries = Ledger(ctx.root / LEDGER_RELPATH).entries()
+    assert [(e.kind, e.step, e.micros) for e in entries] == [("gpu", "probe-1", 195000)]  # 0.5 h x $0.39
+    proof = json.loads((ctx.gpu_dir / "teardown-proof.jsonl").read_text(encoding="utf-8").splitlines()[-1])
+    assert proof["clean"] and proof["pods"] == [] and proof["network_volumes"] == 0
+    out = capsys.readouterr().out
+    assert KEY not in out and TOKEN not in out
+    assert KEY not in all_written_text(ctx.root) and TOKEN not in all_written_text(ctx.root)
+
+
+def test_pod_reporting_another_cloud_is_deleted_at_once(world) -> None:
+    ctx, _, read_state, set_state = world
+    set_state(create_cloud="COMMUNITY")
+    assert up(ctx) == 2
+    assert read_state()["pods"] == []
+    record = json.loads((ctx.gpu_dir / "probe-1.json").read_text(encoding="utf-8"))
+    assert record["ended_utc"] and "not SECURE" in record["note"]
+    assert [e.step for e in Ledger(ctx.root / LEDGER_RELPATH).entries()] == ["probe-1"]  # recorded, even when tiny
+
+
+def test_pod_without_secure_evidence_is_deleted(world) -> None:
+    ctx, _, read_state, set_state = world
+    set_state(create_price=0.22)  # no cloudType and a price that is not the Secure listing
+    assert up(ctx) == 2
+    assert read_state()["pods"] == []
+
+
+def test_failed_create_deletes_any_pod_it_left(world) -> None:
+    ctx, _, read_state, set_state = world
+    set_state(fail_create="after")
+    assert up(ctx) == 2
+    assert read_state()["pods"] == []
+    assert json.loads((ctx.gpu_dir / "probe-1.json").read_text(encoding="utf-8"))["ended_utc"]
+
+
+def test_failed_create_error_text_is_masked(world, capsys) -> None:
+    ctx, _, _, set_state = world
+    set_state(fail_create="before")
+    assert up(ctx) == 2
+    out = capsys.readouterr().out
+    assert "[masked]" in out and KEY not in out
+
+
+def test_second_pod_refused(world) -> None:
+    ctx, _, _, _ = world
+    assert up(ctx) == 0
+    assert up(ctx, session="probe-2") == 2
+
+
+def test_session_names_are_written_once(world) -> None:
+    ctx, _, _, _ = world
+    assert up(ctx) == 0
+    assert pod.main(["down", "--session", "probe-1"], ctx) == 0
+    assert up(ctx) == 2
+
+
+def test_cap_refuses_a_session_that_could_pass_it(world) -> None:
+    ctx, _, _, _ = world
+    led = Ledger(ctx.root / LEDGER_RELPATH)
+    led.settle("gpu", led.reserve("gpu", 19.80), 19.80, step="earlier")
+    assert up(ctx) == 2  # $19.80 spent + $0.39 worst case > $20
+    assert pod.main(["estimate", "--hours", "0.5"], ctx) == 0
+
+
+def test_open_sessions_count_against_the_cap(world) -> None:
+    ctx, _, _, _ = world
+    led = Ledger(ctx.root / LEDGER_RELPATH)
+    led.settle("gpu", led.reserve("gpu", 19.50), 19.50, step="earlier")
+    ctx.gpu_dir.mkdir(parents=True)
+    (ctx.gpu_dir / "other.json").write_text(json.dumps({"worst_case_usd": 0.30, "ended_utc": None}), encoding="utf-8")
+    assert up(ctx) == 2
+
+
+def test_training_tasks_need_amendment_002(world) -> None:
+    ctx, _, _, _ = world
+    assert up(ctx, task="m4", session="m4-1") == 2
+    (ctx.root / "prereg" / "pins.sha256").write_text(f"{'0' * 64}  prereg/amendment-002-pins.md\n", encoding="utf-8")
+    assert up(ctx, task="m4", session="m4-1") == 0
+
+
+def test_m5_needs_b_star(world) -> None:
+    ctx, _, _, _ = world
+    (ctx.root / "prereg" / "pins.sha256").write_text(f"{'0' * 64}  prereg/amendment-002-pins.md\n", encoding="utf-8")
+    assert up(ctx, task="m5", session="m5-1") == 2
+    assert up(ctx, "--b-star", "B5", task="m5", session="m5-1") == 0
+
+
+def test_commit_must_be_on_public_main(world, monkeypatch) -> None:
+    ctx, _, _, _ = world
+    monkeypatch.setattr(pod, "commit_on_main", lambda root, commit: False)
+    assert up(ctx) == 2
+
+
+def test_watchdog_deletes_the_pod_at_the_deadline(world, monkeypatch) -> None:
+    ctx, _, read_state, _ = world
+    monkeypatch.setattr(pod, "keep_awake", lambda on: None)
+    assert up(ctx) == 0
+    assert pod.main(["watchdog", "--session", "probe-1"], ctx) == 0
+    assert read_state()["pods"] == []
+    assert json.loads((ctx.gpu_dir / "probe-1.json").read_text(encoding="utf-8"))["ended_utc"]
+
+
+def test_watchdog_exits_when_the_session_is_already_down(world, monkeypatch) -> None:
+    ctx, _, _, _ = world
+    monkeypatch.setattr(pod, "keep_awake", lambda on: None)
+    assert up(ctx) == 0
+    assert pod.main(["down", "--session", "probe-1"], ctx) == 0
+    entries_before = len(Ledger(ctx.root / LEDGER_RELPATH).entries())
+    assert pod.main(["watchdog", "--session", "probe-1"], ctx) == 0
+    assert len(Ledger(ctx.root / LEDGER_RELPATH).entries()) == entries_before
+
+
+def test_proof_fails_while_anything_is_left(world) -> None:
+    ctx, _, _, set_state = world
+    set_state(pods=[{"id": "x", "name": "someone-else"}])
+    assert pod.main(["proof"], ctx) == 8
+    set_state(pods=[], volumes=[{"id": "v"}])
+    assert pod.main(["proof"], ctx) == 8
+    set_state(volumes=[])
+    assert pod.main(["proof"], ctx) == 0
+
+
+class Resp(io.BytesIO):
+    status = 200
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *a):
+        return False
+
+
+def test_wait_saves_redacted_logs_and_stops_when_done(world) -> None:
+    ctx, _, _, _ = world
+    assert up(ctx) == 0
+    seen = []
+
+    def http(req, timeout):
+        seen.append(req.headers.get("Authorization"))
+        name = req.full_url.rsplit("/", 1)[-1]
+        body = {"status": "phase done; now", "job.log": f"ok\nToken={TOKEN}\nJOB_EXIT 0"}.get(name, "facts")
+        return Resp(body.encode())
+
+    ctx.http = http
+    assert pod.main(["wait", "--session", "probe-1", "--every-s", "1", "--timeout-s", "5"], ctx) == 0
+    saved = (ctx.gpu_dir / "probe-1" / "job.log").read_text(encoding="utf-8")
+    assert TOKEN not in saved and "[masked]" in saved
+    assert all(h == f"Bearer {TOKEN}" for h in seen)
+
+
+def test_wait_stops_on_a_crash_loop(world) -> None:
+    ctx = world[0]
+    assert up(ctx) == 0
+    uptimes = iter([300, 20, 400, 10, 500])
+
+    def get(pod_id, env):
+        return {"uptimeSeconds": next(uptimes)}
+
+    ctx.ctl.get = get
+    ctx.http = lambda req, timeout: Resp(b"phase job; now")
+    assert pod.main(["wait", "--session", "probe-1", "--every-s", "1", "--timeout-s", "10"], ctx) == 9
+
+
+def tgz(members: dict[str, bytes], link: str | None = None) -> bytes:
+    buf = io.BytesIO()
+    with tarfile.open(fileobj=buf, mode="w:gz") as tar:
+        for name, data in members.items():
+            info = tarfile.TarInfo(name)
+            info.size = len(data)
+            tar.addfile(info, io.BytesIO(data))
+        if link:
+            info = tarfile.TarInfo(link)
+            info.type = tarfile.SYMTYPE
+            info.linkname = "/etc/passwd"
+            tar.addfile(info)
+    return buf.getvalue()
+
+
+def test_safe_extract_refuses_escapes_and_links(tmp_path: Path) -> None:
+    assert pod.safe_extract(tgz({"./m4.json": b"{}", "runs/a/answers.jsonl": b""}), tmp_path / "a") == [
+        "./m4.json",
+        "runs/a/answers.jsonl",
+    ]
+    with pytest.raises(rp.Refused, match="outside"):
+        pod.safe_extract(tgz({"../evil": b"x"}), tmp_path / "b")
+    with pytest.raises(rp.Refused, match="plain file"):
+        pod.safe_extract(tgz({}, link="link"), tmp_path / "c")
+
+
+def test_heldout_answers_go_to_the_private_store(world) -> None:
+    ctx, _, _, _ = world
+    (ctx.root / "prereg" / "pins.sha256").write_text(f"{'0' * 64}  prereg/amendment-002-pins.md\n", encoding="utf-8")
+    assert up(ctx, "--b-star", "B5", task="m5", session="m5-1") == 0
+    ctx.http = lambda req, timeout: Resp(tgz({"m5.json": b"{}"}))
+    assert pod.main(["fetch", "--session", "m5-1"], ctx) == 0
+    assert (ctx.root / "heldout" / "answers" / "m5-1" / "m5.json").exists()
+    assert not (ctx.root / "results" / "pod").exists()
+
+
+def test_push_only_for_m5_and_only_plain_names(world, tmp_path: Path) -> None:
+    ctx, _, _, _ = world
+    assert up(ctx) == 0
+    f = tmp_path / "c13.tgz"
+    f.write_bytes(b"x")
+    assert pod.main(["push", "--session", "probe-1", "--file", str(f)], ctx) == 2

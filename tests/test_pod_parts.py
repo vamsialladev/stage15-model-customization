@@ -1,0 +1,343 @@
+"""Pure parts of the GPU tooling: prices, Secure Cloud evidence, pod wrapper, task plans, preflight, data fetch."""
+
+from __future__ import annotations
+
+import base64
+import hashlib
+import io
+import json
+import os
+import shutil
+import subprocess
+import sys
+import zipfile
+from pathlib import Path
+
+import pytest
+
+from s15 import cases
+from s15.data import fetch
+from s15.ledger import Ledger
+from s15.pod import job, preflight, steps
+from s15.pod import runpod as rp
+
+COMMIT = "b" * 40
+TOKEN = "k" * 48
+
+
+# ---------- runpod ----------
+
+
+def test_price_comes_from_the_secure_listing_only() -> None:
+    gpus = [{"id": "NVIDIA L4", "secureCloud": True, "securePricePerHr": 0.39, "communityPrice": 0.2}]
+    assert rp.find_price(gpus, "NVIDIA L4") == 0.39
+    assert rp.find_price({"gpus": gpus}, "NVIDIA L4") == 0.39
+    with pytest.raises(rp.Refused, match="Secure Cloud right now"):
+        rp.find_price([{"id": "NVIDIA L4", "secureCloud": False, "securePricePerHr": 0.39}], "NVIDIA L4")
+    with pytest.raises(rp.Refused, match="no Secure Cloud price"):
+        rp.find_price([{"id": "NVIDIA L4", "communityPrice": 0.2}], "NVIDIA L4")
+    with pytest.raises(rp.Refused, match="not in the GPU listing"):
+        rp.find_price([], "NVIDIA L4")
+    with pytest.raises(rp.Refused, match="24 GB"):
+        rp.find_price(gpus, "NVIDIA H100 80GB HBM3")
+
+
+def test_cap_counts_spend_and_open_sessions(tmp_path: Path) -> None:
+    led = Ledger(tmp_path / "l.jsonl")
+    assert rp.check_cap(led, 0.0, 0.39, 2) == 0.78
+    led.settle("gpu", led.reserve("gpu", 19.0), 19.0, step="s")
+    assert rp.check_cap(led, 0.0, 0.39, 2) == 0.78
+    with pytest.raises(rp.Refused, match="cap"):
+        rp.check_cap(led, 0.5, 0.39, 2)
+    with pytest.raises(rp.Refused):
+        rp.check_cap(led, 0.0, 0.39, 9)  # longer than any session may run
+    with pytest.raises(rp.Refused):
+        rp.check_cap(led, 0.0, 0.0, 1)
+    assert (
+        rp.open_worst_case([{"worst_case_usd": 1.2, "ended_utc": None}, {"worst_case_usd": 5, "ended_utc": "x"}]) == 1.2
+    )
+
+
+def test_secure_evidence() -> None:
+    assert rp.secure_evidence({"cloudType": "SECURE", "costPerHr": 9}, 0.39) == "cloudType SECURE"
+    assert "equals" in rp.secure_evidence({"costPerHr": 0.39}, 0.39)
+    for pod in ({"cloudType": "COMMUNITY"}, {"costPerHr": 0.2}, {}):
+        with pytest.raises(rp.Refused):
+            rp.secure_evidence(pod, 0.39)
+
+
+def test_create_args_are_secure_pinned_and_keyless() -> None:
+    env = job.pod_env(COMMIT, "probe", TOKEN)
+    args = rp.create_args("probe-1", "NVIDIA L4", "img@sha256:" + "0" * 64, "13.0", job.docker_args(), env)
+    assert args[args.index("--cloud-type") + 1] == "SECURE"
+    assert args[args.index("--name") + 1] == "s15-probe-1"
+    assert not any("volume" in a for a in args)
+    with pytest.raises(rp.Refused, match="digest"):
+        rp.create_args("p", "NVIDIA L4", "img:latest", "13.0", "{}", env)
+    with pytest.raises(rp.Refused, match="RunPod key"):
+        rp.create_args("p", "NVIDIA L4", "img@sha256:" + "0" * 64, "13.0", "{}", {"RUNPOD_API_KEY": "x"})
+    with pytest.raises(rp.Refused):
+        rp.create_args("bad name!", "NVIDIA L4", "img@sha256:" + "0" * 64, "13.0", "{}", env)
+
+
+def test_session_cost_and_crash_loop_and_proof() -> None:
+    assert rp.session_cost(0.39, "2026-12-05T10:00:00+00:00", "2026-12-05T11:00:00+00:00") == 0.39
+    assert rp.session_cost(0.39, "2026-12-05T10:00:00+00:00", "2026-12-05T10:00:01+00:00") == 0.0002
+    assert not rp.crash_looping([10, 40, 70, 100])
+    assert not rp.crash_looping([300, 10, 40])
+    assert rp.crash_looping([300, 10, 400, 20])
+    assert rp.proof([], [], "t")["clean"]
+    assert not rp.proof([{"id": "x", "env": {"A": "secret"}}], [], "t")["clean"]
+    assert "env" not in rp.proof([{"id": "x", "env": {"A": "secret"}}], [], "t")["pods"][0]
+
+
+def test_ctl_refuses_without_a_key_and_masks_errors() -> None:
+    with pytest.raises(rp.Refused):
+        rp.Ctl(["x"], "")
+    ctl = rp.Ctl([sys.executable, "-c", "import os,sys; sys.stderr.write(os.environ['RUNPOD_API_KEY']); sys.exit(3)"],
+                 "rpa_SECRETSECRET")  # fmt: skip
+    with pytest.raises(rp.Refused) as exc:
+        ctl.run(["pod", "list"], {**os.environ, "RUNPOD_OTHER": "leak"})
+    assert "rpa_SECRETSECRET" not in str(exc.value) and "[masked]" in str(exc.value)
+
+
+def test_ctl_passes_only_its_own_runpod_variable() -> None:
+    code = "import os,json; print(json.dumps(sorted(k for k in os.environ if k.upper().startswith('RUNPOD'))))"
+    ctl = rp.Ctl([sys.executable, "-c", code], "rpa_K")
+    assert ctl.run(["x"], {"RUNPOD_OTHER": "1", "SYSTEMROOT": "C:\\Windows", "PATH": ""}) == ["RUNPOD_API_KEY"]
+
+
+# ---------- the in-pod wrapper ----------
+
+
+def test_wrapper_script_checks_commit_and_task() -> None:
+    s = job.script(COMMIT, "probe")
+    assert f"git checkout -q {COMMIT}" in s and '"$(git rev-parse HEAD)" =' in s
+    assert "-c $D/hold.txt" in s  # the image's torch / transformers / vLLM are held fixed
+    with pytest.raises(ValueError):
+        job.script("abc", "probe")
+    with pytest.raises(ValueError):
+        job.script(COMMIT, "train-everything")
+    with pytest.raises(ValueError):
+        job.script(COMMIT, "m5", ["--b-star", "B5; rm -rf /"])
+    assert "--b-star B5" in job.script(COMMIT, "m5", ["--b-star", "B5"])
+
+
+def test_pod_env_has_no_key_and_decodes() -> None:
+    env = job.pod_env(COMMIT, "probe", TOKEN)
+    assert set(env) == {"S15_POD_SH", "S15_POD_SRV", "S15_POD_TOKEN"}
+    assert base64.b64decode(env["S15_POD_SH"]).decode() == job.script(COMMIT, "probe")
+    compile(base64.b64decode(env["S15_POD_SRV"]).decode(), "server", "exec")
+    assert TOKEN not in job.docker_args()
+    with pytest.raises(ValueError):
+        job.pod_env(COMMIT, "probe", "short")
+
+
+def test_wrapper_script_is_valid_bash() -> None:
+    bash = shutil.which("bash")
+    if not bash or sys.platform == "win32":
+        pytest.skip("bash -n runs in CI (ubuntu)")
+    done = subprocess.run([bash, "-n"], input=job.script(COMMIT, "m4"), text=True, capture_output=True, check=False)
+    assert done.returncode == 0, done.stderr
+
+
+def test_phase_redact_and_error_lines() -> None:
+    assert job.phase("phase done; 2026") == "done"
+    assert job.phase("phase failed 97; 2026") == "failed"
+    assert job.phase("phase nonsense; x") == ""
+    text = f"key {TOKEN} api_key=abc123 hf_abcdefghijk rpa_ABCDEFGHIJK"
+    red = job.redact(text, [TOKEN])
+    assert TOKEN not in red and "abc123" not in red and "hf_abcdefghijk" not in red and "rpa_ABC" not in red
+    assert job.error_lines("ok\nTraceback x\nfine\nJOB_EXIT 1") == ["Traceback x", "JOB_EXIT 1"]
+
+
+class FakeSocket:
+    def __init__(self, data: bytes) -> None:
+        self._in = io.BytesIO(data)
+        self.out = io.BytesIO()
+
+    def makefile(self, mode: str, *args: object, **kwargs: object) -> io.BytesIO:
+        return self._in
+
+    def sendall(self, data: bytes) -> None:
+        self.out.write(data)
+
+
+def server_handler(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
+    monkeypatch.setenv("S15_POD_TOKEN", TOKEN)
+    monkeypatch.setenv("S15_SERVE_DIR", str(tmp_path / "serve"))
+    monkeypatch.setenv("S15_IN_DIR", str(tmp_path / "in"))
+    (tmp_path / "serve").mkdir()
+    (tmp_path / "serve" / "status").write_text("phase done; x", encoding="utf-8")
+    source = job.SERVER.rsplit("http.server.ThreadingHTTPServer", 1)[0]  # everything but serve_forever
+    ns: dict[str, object] = {}
+    exec(compile(source, "server", "exec"), ns)  # noqa: S102 - our own server source, under test
+
+    def request(raw: bytes) -> bytes:
+        sock = FakeSocket(raw)
+        ns["Handler"](sock, ("127.0.0.1", 1), None)
+        return sock.out.getvalue()
+
+    return request
+
+
+def test_file_server_needs_the_token(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    request = server_handler(tmp_path, monkeypatch)
+    assert b" 401 " in request(b"GET /status HTTP/1.1\r\nHost: x\r\n\r\n")
+    assert b" 401 " in request(b"GET /status HTTP/1.1\r\nAuthorization: Bearer wrong\r\n\r\n")
+    ok = request(f"GET /status HTTP/1.1\r\nAuthorization: Bearer {TOKEN}\r\n\r\n".encode())
+    assert b" 200 " in ok and ok.endswith(b"phase done; x")
+    assert b" 404 " in request(f"GET /etc/passwd HTTP/1.1\r\nAuthorization: Bearer {TOKEN}\r\n\r\n".encode())
+
+
+def test_file_server_upload_rules(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    request = server_handler(tmp_path, monkeypatch)
+    auth = f"Authorization: Bearer {TOKEN}\r\n"
+    put = f"PUT /in/c13.tgz HTTP/1.1\r\n{auth}Content-Length: 3\r\n\r\nabc".encode()
+    assert b" 201 " in request(put)
+    assert (tmp_path / "in" / "c13.tgz").read_bytes() == b"abc"
+    assert b" 401 " in request(b"PUT /in/x.tgz HTTP/1.1\r\nContent-Length: 1\r\n\r\nx")
+    assert b" 400 " in request(f"PUT /in/../x HTTP/1.1\r\n{auth}Content-Length: 1\r\n\r\nx".encode())
+    assert b" 400 " in request(f"PUT /in/Bad HTTP/1.1\r\n{auth}Content-Length: 1\r\n\r\nx".encode())
+    assert b" 400 " in request(f"PUT /in/short.tgz HTTP/1.1\r\n{auth}Content-Length: 9\r\n\r\nab".encode())
+    assert not (tmp_path / "in" / "short.tgz").exists()
+
+
+# ---------- task plans ----------
+
+
+def test_m4_runs_the_baseline_before_any_training() -> None:
+    names = [(s.name, s.arm) for s in steps.plan("m4")]
+    first_train = names.index(("train", "C13"))
+    assert names.index(("eval", "B0")) < first_train and names.index(("eval", "B5")) < first_train
+    assert names[0] == ("data", "")
+
+
+def test_heldout_only_in_m5() -> None:
+    for task in ("probe", "m4"):
+        assert not any(set(s.case_sets) & set(steps.HELDOUT_SETS) for s in steps.plan(task))
+    m5 = steps.plan("m5", "B5")
+    assert all(not s.case_sets or set(s.case_sets) == set(steps.HELDOUT_SETS) for s in m5)
+    assert not any(s.name == "train" for s in m5)
+    with pytest.raises(ValueError):
+        steps.plan("m5")
+    with pytest.raises(ValueError):
+        steps.plan("m6")
+
+
+def test_median_seed_and_ties() -> None:
+    assert steps.median_seed({13: 0.80, 42: 0.90, 1234: 0.70}) == 13
+    assert steps.median_seed({13: 0.90, 42: 0.80, 1234: 0.80}) == 42
+    assert steps.median_seed({13: 0.8, 42: 0.8, 1234: 0.8}) == 13
+    with pytest.raises(ValueError):
+        steps.median_seed({13: 0.8, 42: 0.9})
+
+
+def test_rebuild_and_inputs_must_match(tmp_path: Path) -> None:
+    steps.same_bytes(b"a", b"a", "manifest")
+    with pytest.raises(ValueError, match="not the registered data"):
+        steps.same_bytes(b"a", b"b", "manifest")
+    (tmp_path / "c13.tgz").write_bytes(b"x")
+    steps.check_inputs(tmp_path, {"c13.tgz": hashlib.sha256(b"x").hexdigest()})
+    with pytest.raises(ValueError, match="M4"):
+        steps.check_inputs(tmp_path, {"c13.tgz": "0" * 64})
+    with pytest.raises(ValueError, match="uploaded"):
+        steps.check_inputs(tmp_path, {"c42.tgz": "0" * 64})
+
+
+def test_server_commands() -> None:
+    base = steps.vllm_command()
+    assert base[:3] == ["vllm", "serve", steps.MODEL_ID] and steps.REVISION in base and "--enable-lora" not in base
+    assert base[base.index("--host") + 1] == "127.0.0.1"  # never reachable from outside the pod
+    lora = steps.vllm_command({"c42": "/a/c42", "c13": "/a/c13"})
+    assert lora[-2:] == ["c13=/a/c13", "c42=/a/c42"]
+    assert steps.llama_server_command("m.gguf", 4)[steps.llama_server_command("m.gguf", 4).index("-t") + 1] == "4"
+    assert steps.requests_per_hour(10, 36) == 1000
+    assert steps.latency_summary([1, 2, 3, 4]) == {"n": 4, "p50": 2, "p95": 4, "mean": 2.5}
+
+
+# ---------- preflight ----------
+
+
+def test_env_file_reading_and_preflight_prints_no_value(tmp_path: Path) -> None:
+    env = tmp_path / ".env"
+    env.write_text('# c\nRUNPOD_API_KEY="rpa_abc"\n\nS15_POD_TOKEN=' + TOKEN + "\n", encoding="utf-8")
+    values = preflight.read_env_file(env)
+    assert values == {"RUNPOD_API_KEY": "rpa_abc", "S15_POD_TOKEN": TOKEN}
+    lines, ready = preflight.check(values, env_ignored=True, ctl_ok=True)
+    assert ready and lines[-1] == "READY"
+    assert not any("rpa_abc" in ln or TOKEN in ln for ln in lines)
+    assert not preflight.check(values, env_ignored=False, ctl_ok=True)[1]
+    assert not preflight.check({"RUNPOD_API_KEY": "x", "S15_POD_TOKEN": "short"}, True, True)[1]
+    assert not preflight.check({}, True, True)[1]
+    assert preflight.read_env_file(tmp_path / "missing") == {}
+
+
+def test_runpodctl_install_checks_the_pin(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    from scripts import get_runpodctl
+
+    buf = io.BytesIO()
+    with zipfile.ZipFile(buf, "w") as zf:
+        zf.writestr("runpodctl.exe", b"binary")
+    data = buf.getvalue()
+    with pytest.raises(SystemExit, match="pinned"):
+        get_runpodctl.install(data, tmp_path)
+    monkeypatch.setattr(get_runpodctl, "RUNPODCTL_ZIP_SHA256", hashlib.sha256(data).hexdigest())
+    get_runpodctl.install(data, tmp_path)
+    assert preflight.runpodctl_ok(tmp_path / "runpodctl.exe", tmp_path / "runpodctl.exe.sha256")
+    (tmp_path / "runpodctl.exe").write_bytes(b"swapped")
+    assert not preflight.runpodctl_ok(tmp_path / "runpodctl.exe", tmp_path / "runpodctl.exe.sha256")
+
+
+def test_set_env_secret_generate_then_off(tmp_path: Path) -> None:
+    shell = shutil.which("pwsh") or shutil.which("powershell")
+    if not shell:
+        pytest.skip("PowerShell not installed")
+    script = Path(__file__).resolve().parents[1] / "scripts" / "set_env_secret.ps1"
+    env = tmp_path / ".env"
+    env.write_text("OTHER=1\n", encoding="utf-8")
+    base = [shell, "-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-File", str(script)]
+    on = subprocess.run([*base, "-Name", "S15_POD_TOKEN", "-Generate", "-EnvFile", str(env)],
+                        capture_output=True, text=True, check=True)  # fmt: skip
+    assert on.stdout.strip() == "set S15_POD_TOKEN in .env"
+    value = preflight.read_env_file(env)["S15_POD_TOKEN"]
+    assert len(value) == 48 and value not in on.stdout
+    off = subprocess.run([*base, "-Name", "S15_POD_TOKEN", "-Off", "-EnvFile", str(env)],
+                         capture_output=True, text=True, check=True)  # fmt: skip
+    assert off.stdout.strip() == "removed S15_POD_TOKEN from .env"
+    assert preflight.read_env_file(env) == {"OTHER": "1"}
+
+
+# ---------- data sources and cases ----------
+
+
+def test_sources_are_https_and_pinned() -> None:
+    srcs = fetch.sources()
+    assert len(srcs) == 23 and all(s.url.startswith("https://") and len(s.sha256) == 64 for s in srcs)
+    assert len({s.relpath for s in srcs}) == 23
+
+
+def test_fetch_checks_every_file(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    one = fetch.Source("https://example.test/a", "x/a.json", hashlib.sha256(b"good").hexdigest())
+    monkeypatch.setattr(fetch, "sources", lambda: [one])
+    assert fetch.fetch_all(tmp_path, lambda url: b"good") == ["x/a.json"]
+    assert fetch.fetch_all(tmp_path, lambda url: b"never called") == []
+    (tmp_path / "x" / "a.json").write_bytes(b"changed")
+    with pytest.raises(ValueError, match="on disk"):
+        fetch.fetch_all(tmp_path, lambda url: b"good")
+    (tmp_path / "x" / "a.json").unlink()
+    with pytest.raises(ValueError, match="downloaded"):
+        fetch.fetch_all(tmp_path, lambda url: b"evil")
+    assert not (tmp_path / "x" / "a.json").exists()
+    monkeypatch.setattr(fetch, "sources", lambda: [fetch.Source("http://x/a", "y", "0" * 64)])
+    with pytest.raises(ValueError, match="https"):
+        fetch.fetch_all(tmp_path, lambda url: b"")
+
+
+def test_case_loading_and_fewshot(tmp_path: Path) -> None:
+    rows = [{"id": "tr1", "text": "cheap hotel", "service": "hotel", "slots": {"hotel-pricerange": ["cheap", "low"]}}]
+    (tmp_path / "fewshot.jsonl").write_text("\n".join(json.dumps(r) for r in rows) + "\n", encoding="utf-8")
+    loaded = cases.load("fewshot", tmp_path, tmp_path, tmp_path)
+    assert cases.examples(loaded)[0].slots == {"hotel-pricerange": "cheap"}
+    with pytest.raises(ValueError):
+        cases.load("everything", tmp_path, tmp_path, tmp_path)

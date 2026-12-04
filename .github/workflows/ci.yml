@@ -61,3 +61,45 @@ jobs:
           python-version: "3.12"
       - run: pip install "pip-audit~=2.10.1"
       - run: pip-audit -r requirements.txt -r requirements-live.txt -r requirements-dev.txt
+
+  docker:
+    name: Docker image
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v7
+      - name: Build (no key, no held-out, no weights enter the image; see .dockerignore)
+        run: docker build -t stage15 .
+      - name: The test suite passes inside the image
+        run: docker run --rm stage15
+      - name: Nothing secret or sealed is in the image
+        run: |
+          docker run --rm stage15 sh -c 'test ! -e /app/.env && test ! -e /app/heldout && test ! -e /app/data/raw && test ! -e /app/tools'
+
+  mutation-proof:
+    name: Planted-bug proofs
+    runs-on: ubuntu-24.04
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.12"
+      - run: pip install -r requirements-dev.txt -r requirements-live.txt
+      - name: Plant one bug per guard; a test must fail for each (tests/mutations.toml)
+        run: python scripts/mutation_proof.py 2>&1 | tee mutation-output.txt
+      - name: Report in the job summary
+        if: always()
+        run: |
+          if [ -f mutation-report.md ]; then cat mutation-report.md >> "$GITHUB_STEP_SUMMARY"; fi
+      - name: The planted bugs were all removed again
+        if: always()
+        run: git diff --exit-code
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: mutation-report
+          path: |
+            mutation-report.md
+            mutation-report.json
+            mutation-output.txt

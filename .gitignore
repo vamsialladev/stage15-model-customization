@@ -47,6 +47,10 @@ dist/
 results/tmp/
 runs/tmp/
 *.log
+mutation-report.*
+mutation-output.txt
+# Session logs fetched from a pod (redacted, kept locally); the session record and teardown proof are committed
+results/gpu/*/
 
 # Editors and OS
 .vscode/

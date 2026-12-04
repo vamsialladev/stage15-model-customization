@@ -10,3 +10,20 @@ All notable changes to this project are documented here. The format follows
 - Plan (`docs/plan.md`), pre-registration 001 (`docs/preregistration.md`, pinned by SHA-256 and checked in CI),
   ADRs 0001–0012, handoff, verification log and spend ledger. No code, data or results yet.
 - Repository guards: gitleaks over the full history, no held-out file tracked, pre-registration pins.
+- Data build (M1): MultiWOZ 2.2 and deepset/prompt-injections at pinned commits, Stage 12's dev cases reproduced
+  byte for byte, contamination removed (195 train rows), held-out sealed in the private store; amendment 001.
+- Core (M2a): strict output contract, scoring, cluster bootstrap and Clopper-Pearson, OpenTelemetry GenAI spans
+  with no text, spend ledger with caps, cost model, decision rule, arms A/B/C/D clients, runner.
+- Training (M2b): registered LoRA config, plain PyTorch loop, merge; CPU smoke test on a tiny in-memory model in CI.
+- GPU tooling (M2b): pinned `runpodctl` fetcher, preflight (names only), session CLI (`scripts/pod.py`: cap with
+  sessions still up, Secure Cloud evidence, watchdog with keep-awake, teardown proof), self-checking pod job
+  (`scripts/pod_job.py`: rebuilds the data and refuses unless it equals the committed manifest and seal),
+  token-protected file server for results and M5 inputs, `set_env_secret.ps1` with `-Off`; tested against a fake
+  `runpodctl`. Pinned public-data fetcher (`scripts/fetch_raw.py`). ADRs 0013, 0014.
+- Planted-bug proofs (`tests/mutations.toml`, CI job "Planted-bug proofs") for every guard.
+
+### Fixed
+
+- The network-guard test accepted any `OSError`, so it would have passed with the guard removed; it now requires
+  the guard's own error.
+- A pod-job test compared a count that was always 0; it now checks a non-zero count.

@@ -146,7 +146,7 @@ def train(
                 with torch.autocast(device_type="cuda", dtype=torch.bfloat16, enabled=device == "cuda"):
                     out = model(**batch)
                 (out.loss / len(group)).backward()
-                loss_sum += float(out.loss) / len(group)
+                loss_sum += float(out.loss.detach()) / len(group)
                 step_tokens += int(batch["attention_mask"].sum())
             torch.nn.utils.clip_grad_norm_(params, 1.0)
             opt.step()
