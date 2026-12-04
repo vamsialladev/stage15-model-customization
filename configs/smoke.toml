@@ -1,0 +1,25 @@
+# CI smoke configuration: a tiny, randomly initialised model built in memory (src/s15/train/tiny.py).
+# It proves the pipeline runs end to end on CPU. Its outputs are never reported.
+
+[model]
+id = "tiny-random-qwen3"
+revision = "in-memory"
+dtype = "float32"
+
+[lora]
+r = 4
+alpha = 8
+dropout = 0.0
+target_modules = ["q_proj", "k_proj", "v_proj", "o_proj", "gate_proj", "up_proj", "down_proj"]
+
+[train]
+learning_rate = 5e-3
+schedule = "cosine"
+warmup_ratio = 0.1
+epochs = 3
+micro_batch = 4
+grad_accum = 2
+max_length = 1024
+weight_decay = 0.0
+gradient_checkpointing = false
+seeds = [13]

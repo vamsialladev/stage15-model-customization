@@ -1,0 +1,25 @@
+# Arm C's training configuration, exactly as pre-registered (docs/preregistration.md §4).
+# tests/test_train_config.py fails if a value here differs from the registration.
+
+[model]
+id = "Qwen/Qwen3-4B-Instruct-2507"
+revision = "cdbee75f17c01a7cc42f958dc650907174af0554"
+dtype = "bfloat16"
+
+[lora]
+r = 16
+alpha = 32
+dropout = 0.05
+target_modules = ["q_proj", "k_proj", "v_proj", "o_proj", "gate_proj", "up_proj", "down_proj"]
+
+[train]
+learning_rate = 2e-4
+schedule = "cosine"
+warmup_ratio = 0.03
+epochs = 2
+micro_batch = 8
+grad_accum = 2
+max_length = 512
+weight_decay = 0.0
+gradient_checkpointing = true
+seeds = [13, 42, 1234]

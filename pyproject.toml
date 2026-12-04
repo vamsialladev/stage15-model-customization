@@ -42,7 +42,8 @@ markers = [
 [tool.coverage.run]
 source = ["src/s15"]
 branch = true
-omit = ["src/s15/train/*"]  # covered by the torch job, which runs without coverage
+# Torch-only modules: exercised by the Smoke train job (tests/test_train_smoke.py), which runs without coverage.
+omit = ["src/s15/train/lora.py", "src/s15/train/tiny.py", "src/s15/train/inprocess.py"]
 
 [tool.coverage.report]
 fail_under = 85
