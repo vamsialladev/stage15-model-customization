@@ -13,6 +13,7 @@ from datetime import UTC, datetime
 from pathlib import Path
 
 CAPS_USD = {"api": 2.00, "gpu": 20.00}  # set by the owner on 2026-12-04; raising one needs the owner's word
+LEDGER_RELPATH = "results/spend/ledger.jsonl"  # the one ledger every paid step writes to (relative to the repo)
 
 
 class CapError(RuntimeError):

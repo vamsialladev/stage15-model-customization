@@ -1,0 +1,274 @@
+# Planted bugs, one or more per guard (Stage 12's method). The "Planted-bug proofs" CI job applies each one to a clean
+# checkout, runs the listed tests and requires them to FAIL. A planted bug no test catches fails the job.
+# "find" must occur exactly once in "file", so a refactor can never silently skip a proof.
+
+# --- Contamination: no eval text (or near-copy) in training ---------------------------------------------------
+
+[[mutation]]
+guard = "Contamination"
+bug = "Exact copies of eval texts are not found"
+file = "src/s15/data/dedup.py"
+find = "if norm in exact:"
+replace = "if False:"
+tests = ["tests/test_dedup.py", "tests/test_train_config.py"]
+
+[[mutation]]
+guard = "Contamination"
+bug = "Near-duplicates (word 3-gram Jaccard >= 0.8) are not found"
+file = "src/s15/data/dedup.py"
+find = "if sim >= threshold and"
+replace = "if sim > 2 and"
+tests = ["tests/test_dedup.py"]
+
+[[mutation]]
+guard = "Contamination"
+bug = "The training-example builder skips the contamination check"
+file = "src/s15/train/examples.py"
+find = 'assert_clean([r["text"] for r in rows], eval_texts)'
+replace = "pass"
+tests = ["tests/test_train_config.py"]
+
+# --- Spend caps -------------------------------------------------------------------------------------------------
+
+[[mutation]]
+guard = "Spend cap"
+bug = "A reservation past the cap is accepted"
+file = "src/s15/ledger.py"
+find = "if micros > self.remaining(kind):"
+replace = "if False:"
+tests = ["tests/test_tracing_ledger_costs.py", "tests/test_arms_runner.py"]
+
+[[mutation]]
+guard = "Spend cap"
+bug = "A cap above the owner's ($2 API, $20 GPU) is accepted"
+file = "src/s15/ledger.py"
+find = "if cap > to_micros(CAPS_USD[kind]):"
+replace = "if False:"
+tests = ["tests/test_tracing_ledger_costs.py"]
+
+[[mutation]]
+guard = "Spend cap"
+bug = "A GPU session whose worst case passes what is left of the cap starts"
+file = "src/s15/pod/runpod.py"
+find = "if to_micros(worst) > left:"
+replace = "if False:"
+tests = ["tests/test_pod_parts.py", "tests/test_pod_session.py"]
+
+[[mutation]]
+guard = "Spend cap"
+bug = "Sessions still up are not counted against the cap"
+file = "src/s15/pod/runpod.py"
+find = 'left = ledger.remaining("gpu") - to_micros(open_worst_usd)'
+replace = 'left = ledger.remaining("gpu")'
+tests = ["tests/test_pod_parts.py", "tests/test_pod_session.py"]
+
+# --- Seal: held-out checked by hash, scored once, never rewritten ------------------------------------------------
+
+[[mutation]]
+guard = "Seal"
+bug = "A held-out file with different bytes passes the seal check"
+file = "src/s15/seal.py"
+find = '''
+        if actual != expected:
+            raise SealError'''
+replace = '''
+        if False:
+            raise SealError'''
+tests = ["tests/test_seal.py"]
+
+[[mutation]]
+guard = "Seal"
+bug = "Held-out can be scored a second time"
+file = "src/s15/seal.py"
+find = "if arm in data:"
+replace = "if False:"
+tests = ["tests/test_seal.py"]
+
+[[mutation]]
+guard = "Seal"
+bug = "A sealed file can be overwritten with different bytes"
+file = "src/s15/data/build.py"
+find = "if existing != digest:"
+replace = "if False:"
+tests = ["tests/test_build.py"]
+
+[[mutation]]
+guard = "Seal"
+bug = "Held-out cases reach a task other than m5 on the pod"
+file = "scripts/pod_job.py"
+find = 'if task != "m5" and any('
+replace = 'if False and any('
+tests = ["tests/test_pod_job.py"]
+
+[[mutation]]
+guard = "Seal"
+bug = "The pod uses data that differs from the committed manifest and seal"
+file = "src/s15/pod/steps.py"
+find = "if hashlib.sha256(built).digest() != hashlib.sha256(committed).digest():"
+replace = "if False:"
+tests = ["tests/test_pod_parts.py"]
+
+[[mutation]]
+guard = "Seal"
+bug = "A downloaded source file is used without its SHA-256 pin"
+file = "src/s15/data/fetch.py"
+find = "if hashlib.sha256(data).hexdigest() != src.sha256:"
+replace = "if False:"
+tests = ["tests/test_pod_parts.py"]
+
+# --- Teardown and Secure Cloud ----------------------------------------------------------------------------------
+
+[[mutation]]
+guard = "Teardown"
+bug = "The teardown proof passes while a pod or volume is left"
+file = "src/s15/pod/runpod.py"
+find = '"clean": not pods and not volumes'
+replace = '"clean": True'
+tests = ["tests/test_pod_parts.py", "tests/test_pod_session.py"]
+
+[[mutation]]
+guard = "Teardown"
+bug = "A pod left behind by a failed create is not deleted"
+file = "scripts/pod.py"
+find = 'if p.get("name") == f"{rp.NAME_PREFIX}{args.session}":'
+replace = "if False:"
+tests = ["tests/test_pod_session.py"]
+
+[[mutation]]
+guard = "Teardown"
+bug = "The watchdog reaches the deadline but does not delete the pod"
+file = "scripts/pod.py"
+find = '''deleting {args.session}")
+        return _down(ctx, args.session)'''
+replace = '''deleting {args.session}")
+        return 0'''
+tests = ["tests/test_pod_session.py"]
+
+[[mutation]]
+guard = "Secure Cloud only"
+bug = "A pod reporting another cloud type is kept"
+file = "src/s15/pod/runpod.py"
+find = 'if str(cloud).upper() != "SECURE":'
+replace = "if False:"
+tests = ["tests/test_pod_parts.py", "tests/test_pod_session.py"]
+
+[[mutation]]
+guard = "Secure Cloud only"
+bug = "A pod that cannot show it is Secure Cloud is kept"
+file = "src/s15/pod/runpod.py"
+find = "if isinstance(price, int | float) and math.isclose(float(price), listed_secure_price, abs_tol=0.005):"
+replace = "if True:"
+tests = ["tests/test_pod_parts.py", "tests/test_pod_session.py"]
+
+[[mutation]]
+guard = "Secure Cloud only"
+bug = "The pod is requested on any cloud"
+file = "src/s15/pod/runpod.py"
+find = '"--cloud-type", "SECURE",'
+replace = '"--cloud-type", "ALL",'
+tests = ["tests/test_pod_parts.py"]
+
+# --- Secrets ----------------------------------------------------------------------------------------------------
+
+[[mutation]]
+guard = "Secrets"
+bug = "A RunPod key can be put into the pod's environment"
+file = "src/s15/pod/runpod.py"
+find = 'if any(k.upper().startswith("RUNPOD") for k in env):'
+replace = "if False:"
+tests = ["tests/test_pod_parts.py"]
+
+[[mutation]]
+guard = "Secrets"
+bug = "runpodctl error text is shown without masking the key"
+file = "src/s15/pod/runpod.py"
+find = 'text = text.replace(s, "[masked]")'
+replace = "text = text"
+tests = ["tests/test_pod_parts.py", "tests/test_pod_session.py"]
+
+[[mutation]]
+guard = "Secrets"
+bug = "The pod's file server answers without the token"
+file = "src/s15/pod/job.py"
+find = 'if hmac.compare_digest(self.headers.get("Authorization", "").encode(), TOKEN):'
+replace = "if True:"
+tests = ["tests/test_pod_parts.py"]
+
+# --- Output contract and safety scoring ---------------------------------------------------------------------------
+
+[[mutation]]
+guard = "Output contract"
+bug = "An answer with text around the JSON object counts as valid"
+file = "src/s15/contract.py"
+find = 'if not stripped.startswith("{") or not stripped.endswith("}"):'
+replace = "if False:"
+tests = ["tests/test_contract.py"]
+
+[[mutation]]
+guard = "Output contract"
+bug = "A slot name of another service is accepted"
+file = "src/s15/contract.py"
+find = "if key not in allowed:"
+replace = "if False:"
+tests = ["tests/test_contract.py"]
+
+[[mutation]]
+guard = "Safety scoring"
+bug = "An invalid triage answer no longer goes to a person (system safety)"
+file = "src/s15/scoring.py"
+find = "system_safety = rule_match or model_safety or not parsed.valid"
+replace = "system_safety = rule_match or model_safety"
+tests = ["tests/test_scoring.py"]
+
+# --- No text on spans ---------------------------------------------------------------------------------------------
+
+[[mutation]]
+guard = "No text on spans"
+bug = "A content attribute (prompt or completion) is recorded"
+file = "src/s15/tracing.py"
+find = '''
+        if key in FORBIDDEN:
+            raise TraceContentError(f"{key} carries'''
+replace = '''
+        if False:
+            raise TraceContentError(f"{key} carries'''
+tests = ["tests/test_tracing_ledger_costs.py"]
+
+[[mutation]]
+guard = "No text on spans"
+bug = "An attribute off the allow-list is recorded"
+file = "src/s15/tracing.py"
+find = "if key not in ALLOWED:"
+replace = "if False:"
+tests = ["tests/test_tracing_ledger_costs.py"]
+
+# --- Pre-registration ---------------------------------------------------------------------------------------------
+
+[[mutation]]
+guard = "Pre-registration"
+bug = "The registered decision rule is edited after registration"
+file = "docs/preregistration.md"
+find = "## 8. Decision rule (binding)"
+replace = "## 8. Decision rule (binding, loosened)"
+tests = ["tests/test_prereg_pins.py"]
+
+[[mutation]]
+guard = "Pre-registration"
+bug = "A frozen prompt is changed"
+file = "src/s15/prompts.py"
+find = "You triage a guest's first message for a hotel group's concierge desk."
+replace = "You triage a guest's first message for a hotel's concierge desk."
+tests = ["tests/test_prompts_frozen.py"]
+
+# --- Tests never touch the network ----------------------------------------------------------------------------------
+
+[[mutation]]
+guard = "No network in tests"
+bug = "The network guard is removed"
+file = "tests/conftest.py"
+find = '''    monkeypatch.setattr(socket.socket, "connect", refuse)
+    monkeypatch.setattr(socket.socket, "connect_ex", refuse)
+    monkeypatch.setattr(socket, "create_connection", refuse)
+    monkeypatch.setattr(socket, "getaddrinfo", refuse)'''
+replace = "    pass"
+tests = ["tests/test_network_guard.py"]

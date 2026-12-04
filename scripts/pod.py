@@ -1,0 +1,428 @@
+"""GPU sessions on RunPod Secure Cloud (ADR 0009): one pod, inside the cap, watched, deleted with proof.
+
+    .venv\\Scripts\\python.exe scripts\\pod.py preflight
+    .venv\\Scripts\\python.exe scripts\\pod.py estimate --hours 1
+    .venv\\Scripts\\python.exe scripts\\pod.py up --task probe --session probe-1 --max-hours 1
+    .venv\\Scripts\\python.exe scripts\\pod.py wait --session probe-1
+    .venv\\Scripts\\python.exe scripts\\pod.py fetch --session probe-1
+    .venv\\Scripts\\python.exe scripts\\pod.py down --session probe-1
+    .venv\\Scripts\\python.exe scripts\\pod.py proof
+    # M5 only: send M4's adapters to the pod (checked there against M4's recorded SHA-256)
+    .venv\\Scripts\\python.exe scripts\\pod.py push --session m5-1 --file results\\m4\\adapters\\c13.tgz
+
+`up` refuses unless the preflight is READY; the task is allowed (m4 and m5 need amendment 002 pinned); the commit is
+on the public main branch; no other Stage 15 pod exists; and the GPU spend so far, plus sessions still up, plus this
+session's worst case (listed Secure Cloud price x maximum hours) fits the $20 cap. It then checks the pod is Secure
+Cloud (deleting it if it cannot show that) and starts a detached watchdog that keeps the laptop awake and deletes the
+pod at the deadline whatever happens. `down` deletes by id and by name, writes the session's estimated cost to the
+spend ledger and saves a teardown proof (`pod list --all` and `network-volume list`: both must be empty).
+
+Keys come from `.env` and reach `runpodctl` through its environment only; raw `runpodctl` output is never printed or
+stored. No GPU session runs until the owner approves it and sets a new RunPod key.
+"""
+
+from __future__ import annotations
+
+import argparse
+import json
+import os
+import subprocess
+import sys
+import tarfile
+import time
+import urllib.error
+import urllib.request
+from collections.abc import Callable, Mapping
+from dataclasses import dataclass, field
+from datetime import UTC, datetime, timedelta
+from pathlib import Path
+from typing import Any
+
+ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT / "src"))
+
+from s15.ledger import LEDGER_RELPATH, CapError, Ledger  # noqa: E402
+from s15.pod import job, preflight  # noqa: E402
+from s15.pod import runpod as rp  # noqa: E402
+from s15.pod.steps import B_ARMS, INPUT_NAME  # noqa: E402
+
+EXE = ROOT / "tools" / "bin" / "runpodctl.exe"
+# Proposed pin (Stage 11 D-013, ran on RunPod in Stage 11); confirmed or replaced in amendment 002 after the probe.
+IMAGE = "vllm/vllm-openai@sha256:20fdb089454afbb324efa4110a2c025ff7b27cc1a086e07aa580b18df8ad1ce1"  # tag v0.34.0
+MIN_CUDA = "13.0"  # the image needs CUDA >= 13.0 (Stage 11 D-016)
+TASKS_NEEDING_AMENDMENT_002 = ("m4", "m5")
+
+
+@dataclass
+class Context:
+    root: Path
+    ctl: rp.Ctl
+    values: dict[str, str]
+    now: Callable[[], datetime] = field(default=lambda: datetime.now(UTC))
+    http: Callable[[urllib.request.Request, float], Any] = field(
+        default=lambda req, t: urllib.request.urlopen(req, timeout=t)  # noqa: S310 (https proxy URL from a record)
+    )
+    sleep: Callable[[float], None] = time.sleep
+
+    @property
+    def gpu_dir(self) -> Path:
+        return self.root / "results" / "gpu"
+
+    def record_path(self, session: str) -> Path:
+        rp.check_session_name(session)
+        return self.gpu_dir / f"{session}.json"
+
+    def stamp(self) -> str:
+        return self.now().isoformat(timespec="seconds")
+
+    def ledger(self) -> Ledger:
+        return Ledger(self.root / LEDGER_RELPATH)
+
+    def env(self) -> dict[str, str]:
+        return dict(os.environ)
+
+
+def real_context() -> Context:
+    values = preflight.read_env_file(ROOT / ".env")
+    lines, ready = preflight.check(
+        values, preflight.env_is_ignored(ROOT), preflight.runpodctl_ok(EXE, EXE.with_suffix(".exe.sha256"))
+    )
+    if not ready:
+        raise rp.Refused("preflight is NOT READY:\n  " + "\n  ".join(lines))
+    return Context(ROOT, rp.Ctl([str(EXE)], values["RUNPOD_API_KEY"], [values["S15_POD_TOKEN"]]), values)
+
+
+def _write(path: Path, data: Mapping[str, Any]) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(json.dumps(data, indent=2, sort_keys=True) + "\n", encoding="utf-8", newline="\n")
+
+
+def _read(path: Path) -> dict[str, Any]:
+    return json.loads(path.read_text(encoding="utf-8"))
+
+
+def _records(ctx: Context) -> list[dict[str, Any]]:
+    if not ctx.gpu_dir.exists():
+        return []
+    return [_read(p) for p in sorted(ctx.gpu_dir.glob("*.json"))]
+
+
+def amendment_002_pinned(root: Path) -> bool:
+    pins = root / "prereg" / "pins.sha256"
+    return pins.exists() and "amendment-002" in pins.read_text(encoding="utf-8")
+
+
+def commit_on_main(root: Path, commit: str) -> bool:
+    done = subprocess.run(
+        ["git", "merge-base", "--is-ancestor", commit, "origin/main"], cwd=root, check=False, capture_output=True
+    )
+    return done.returncode == 0
+
+
+# ---------- commands ----------
+
+
+def cmd_estimate(args: argparse.Namespace, ctx: Context) -> int:
+    price = rp.find_price(ctx.ctl.gpus(ctx.env()), args.gpu)
+    worst = rp.check_cap(ctx.ledger(), rp.open_worst_case(_records(ctx)), price, args.hours)
+    print(f"{args.gpu} Secure Cloud ${price:.2f}/h; {args.hours} h worst case ${worst:.2f}")
+    return 0
+
+
+def cmd_up(args: argparse.Namespace, ctx: Context) -> int:
+    if args.task in TASKS_NEEDING_AMENDMENT_002 and not amendment_002_pinned(ctx.root):
+        raise rp.Refused(f"task {args.task} needs amendment 002 (image, llama.cpp and training pins) pinned first")
+    if args.task == "m5" and args.b_star not in B_ARMS:
+        raise rp.Refused("m5 needs --b-star B0 or B5, chosen on dev")
+    if not commit_on_main(ctx.root, args.commit):
+        raise rp.Refused(f"commit {args.commit[:12]} is not on the public main branch: the pod could not clone it")
+    path = ctx.record_path(args.session)
+    if path.exists():
+        raise rp.Refused(f"{path.name} exists: sessions are written once")
+    env = ctx.env()
+    mine = rp.ours(ctx.ctl.pods(env))
+    if mine:
+        raise rp.Refused(f"a Stage 15 pod already exists ({[rp.safe(p) for p in mine]}): tear it down first")
+    price = rp.find_price(ctx.ctl.gpus(env), args.gpu)
+    worst = rp.check_cap(ctx.ledger(), rp.open_worst_case(_records(ctx)), price, args.max_hours)
+    job_args = ["--b-star", args.b_star] if args.task == "m5" else []
+    pod_env = job.pod_env(args.commit, args.task, ctx.values["S15_POD_TOKEN"], job_args)
+    command = rp.create_args(args.session, args.gpu, IMAGE, MIN_CUDA, job.docker_args(), pod_env)
+    started = ctx.stamp()
+    record: dict[str, Any] = {
+        "session": args.session, "task": args.task, "commit": args.commit, "image": IMAGE, "gpu": args.gpu,
+        "cloud_type_requested": "SECURE", "price_per_h_listed": price, "max_hours": args.max_hours,
+        "worst_case_usd": worst, "create_started_utc": started, "pod": None, "ended_utc": None,
+    }  # fmt: skip
+    _write(path, record)
+    try:
+        pod = ctx.ctl.run(command, env)
+    except rp.Refused:
+        # a create can fail after the pod exists (e.g. the wait timed out): find it and delete it
+        for p in ctx.ctl.pods(env):
+            if p.get("name") == f"{rp.NAME_PREFIX}{args.session}":
+                ctx.ctl.delete(p["id"], env)
+        record["note"] = "create failed; any pod found was deleted"
+        _write(path, record)
+        _finish(ctx, args.session)
+        raise
+    record["pod"] = rp.safe(pod if isinstance(pod, dict) else {})
+    record["deadline_utc"] = (datetime.fromisoformat(started) + timedelta(hours=args.max_hours)).isoformat(
+        timespec="seconds"
+    )
+    record["base_url"] = f"https://{record['pod'].get('id', '')}-{rp.PORT}.proxy.runpod.net"
+    _write(path, record)
+    try:
+        detail = ctx.ctl.get(record["pod"]["id"], env) if record["pod"].get("id") else {}
+        record["secure_evidence"] = rp.secure_evidence({**record["pod"], **rp.safe(detail)}, price)
+    except rp.Refused as exc:
+        record["note"] = f"deleted at once: {exc}"
+        _write(path, record)
+        _down(ctx, args.session)
+        raise
+    _write(path, record)
+    if args.watchdog:
+        _start_watchdog(ctx, args.session)
+    print(f"up {args.session}: pod {record['pod'].get('id')} ({args.gpu}, Secure Cloud, ${price:.2f}/h)")
+    print(f"deadline {record['deadline_utc']}; worst case ${worst:.2f}")
+    return 0
+
+
+def _start_watchdog(ctx: Context, session: str) -> None:
+    flags = 0
+    if sys.platform == "win32":
+        flags = subprocess.DETACHED_PROCESS | subprocess.CREATE_NEW_PROCESS_GROUP | subprocess.CREATE_BREAKAWAY_FROM_JOB
+    log = (ctx.gpu_dir / f"{session}.watchdog.log").open("a", encoding="utf-8")
+    command = [sys.executable, str(Path(__file__).resolve()), "watchdog", "--session", session]
+    try:
+        subprocess.Popen(command, cwd=ctx.root, stdout=log, stderr=subprocess.STDOUT, stdin=subprocess.DEVNULL,
+                         creationflags=flags)  # fmt: skip
+    except OSError:  # the job object does not allow breakaway: still detached, but tied to the job
+        subprocess.Popen(command, cwd=ctx.root, stdout=log, stderr=subprocess.STDOUT, stdin=subprocess.DEVNULL,
+                         creationflags=flags & ~getattr(subprocess, "CREATE_BREAKAWAY_FROM_JOB", 0))  # fmt: skip
+
+
+def keep_awake(on: bool) -> None:
+    """Hold the laptop awake while a pod bills (Stage 11 D-023). Windows only; elsewhere nothing happens."""
+    if sys.platform == "win32":
+        import ctypes
+
+        es_continuous, es_system_required = 0x80000000, 0x00000001
+        ctypes.windll.kernel32.SetThreadExecutionState(es_continuous | (es_system_required if on else 0))
+
+
+def cmd_watchdog(args: argparse.Namespace, ctx: Context) -> int:
+    path = ctx.record_path(args.session)
+    deadline = datetime.fromisoformat(_read(path)["deadline_utc"])
+    keep_awake(True)
+    try:
+        while ctx.now() < deadline:
+            if _read(path).get("ended_utc"):
+                print(f"{ctx.stamp()} {args.session} already down; watchdog exits")
+                return 0
+            ctx.sleep(30)
+        print(f"{ctx.stamp()} deadline reached: deleting {args.session}")
+        return _down(ctx, args.session)
+    finally:
+        keep_awake(False)
+
+
+def _get(ctx: Context, url: str, token: str, timeout: float = 30) -> bytes | None:
+    req = urllib.request.Request(url, headers={"Authorization": f"Bearer {token}"})  # noqa: S310 (https from record)
+    try:
+        with ctx.http(req, timeout) as resp:
+            return resp.read()
+    except (urllib.error.URLError, TimeoutError, OSError):
+        return None
+
+
+def cmd_wait(args: argparse.Namespace, ctx: Context) -> int:
+    path = ctx.record_path(args.session)
+    record = _read(path)
+    token = ctx.values["S15_POD_TOKEN"]
+    secrets = [token, ctx.values.get("RUNPOD_API_KEY", "")]
+    logs = ctx.gpu_dir / args.session
+    uptimes: list[int] = []
+    state = ""
+    for _ in range(max(1, int(args.timeout_s / args.every_s))):
+        pod = ctx.ctl.get(record["pod"]["id"], ctx.env())
+        uptimes.append(int(pod.get("uptimeSeconds") or 0))
+        if rp.crash_looping(uptimes):
+            print(f"crash loop: the container's uptime reset twice ({uptimes[-6:]}); run down")
+            return 9
+        status = _get(ctx, f"{record['base_url']}/status", token)
+        state = job.phase(status.decode("utf-8", "replace")) if status else ""
+        print(f"{ctx.stamp()} uptime {uptimes[-1]} s; phase {state or 'no answer yet'}", flush=True)
+        if state in ("done", "failed"):
+            break
+        ctx.sleep(args.every_s)
+    for name in ("info.txt", "pip.log", "job.log"):
+        data = _get(ctx, f"{record['base_url']}/{name}", token)
+        if data:
+            logs.mkdir(parents=True, exist_ok=True)
+            (logs / name).write_text(job.redact(data.decode("utf-8", "replace"), secrets), encoding="utf-8",
+                                     newline="\n")  # fmt: skip
+    for line in job.error_lines((logs / "job.log").read_text(encoding="utf-8") if (logs / "job.log").exists() else ""):
+        print("  log:", line[:300])
+    return 0 if state == "done" else 1
+
+
+def safe_extract(archive: bytes, dest: Path) -> list[str]:
+    """Extract a results archive: regular files and folders only, nothing outside `dest`."""
+    import io
+
+    dest.mkdir(parents=True, exist_ok=True)
+    names: list[str] = []
+    with tarfile.open(fileobj=io.BytesIO(archive), mode="r:gz") as tar:
+        members = tar.getmembers()
+        for m in members:
+            if not (m.isfile() or m.isdir()):
+                raise rp.Refused(f"archive member {m.name!r} is not a plain file or folder")
+            target = (dest / m.name).resolve()
+            if not target.is_relative_to(dest.resolve()):
+                raise rp.Refused(f"archive member {m.name!r} points outside the destination")
+            if m.isfile():
+                names.append(m.name)
+        tar.extractall(dest, members=members, filter="data")
+    return sorted(names)
+
+
+def cmd_fetch(args: argparse.Namespace, ctx: Context) -> int:
+    record = _read(ctx.record_path(args.session))
+    data = _get(ctx, f"{record['base_url']}/results.tgz", ctx.values["S15_POD_TOKEN"], timeout=600)
+    if not data:
+        raise rp.Refused("no results archive yet")
+    # held-out answers go to the private store, never to the public tree
+    dest = (ctx.root / "heldout" / "answers" if record["task"] == "m5" else ctx.root / "results" / "pod") / args.session
+    names = safe_extract(data, dest)
+    print(f"fetched {len(names)} files into {dest.relative_to(ctx.root).as_posix()}")
+    return 0
+
+
+def cmd_push(args: argparse.Namespace, ctx: Context) -> int:
+    record = _read(ctx.record_path(args.session))
+    if record.get("task") != "m5":
+        raise rp.Refused("only an m5 session takes inputs")
+    name = args.name or args.file.name
+    if not INPUT_NAME.fullmatch(name):
+        raise rp.Refused(f"input name {name!r} is not allowed")
+    body = args.file.read_bytes()
+    req = urllib.request.Request(  # noqa: S310 (https from record)
+        f"{record['base_url']}/in/{name}", data=body, method="PUT",
+        headers={"Authorization": f"Bearer {ctx.values['S15_POD_TOKEN']}", "Content-Length": str(len(body))},
+    )  # fmt: skip
+    with ctx.http(req, 900) as resp:
+        if resp.status != 201:
+            raise rp.Refused(f"upload of {name} answered HTTP {resp.status}")
+    print(f"pushed {name} ({len(body)} bytes)")
+    return 0
+
+
+def _finish(ctx: Context, session: str) -> float:
+    path = ctx.record_path(session)
+    record = _read(path)
+    record["ended_utc"] = ctx.stamp()
+    cost = rp.session_cost(record["price_per_h_listed"], record["create_started_utc"], record["ended_utc"])
+    record["estimated_cost_usd"] = cost
+    ledger = ctx.ledger()
+    try:
+        reserved = ledger.reserve("gpu", max(cost, 1e-6))
+    except CapError:
+        reserved = 0  # already over the cap: recorded anyway (the ledger never hides spend)
+    ledger.settle("gpu", reserved, cost, step=session, note=f"{record['gpu']} {record['price_per_h_listed']}/h")
+    _write(path, record)
+    return cost
+
+
+def _down(ctx: Context, session: str) -> int:
+    path = ctx.record_path(session)
+    record = _read(path)
+    if record.get("ended_utc"):
+        print(f"{session} is already down ({record['ended_utc']})")
+        return cmd_proof(argparse.Namespace(), ctx)
+    env = ctx.env()
+    pod_id = (record.get("pod") or {}).get("id")
+    for p in ctx.ctl.pods(env):  # by id and by name, so nothing of this session survives
+        if p.get("id") == pod_id or p.get("name") == f"{rp.NAME_PREFIX}{session}":
+            ctx.ctl.delete(p["id"], env)
+    cost = _finish(ctx, session)
+    print(f"down {session}: estimated ${cost:.4f}")
+    return cmd_proof(argparse.Namespace(), ctx)
+
+
+def cmd_down(args: argparse.Namespace, ctx: Context) -> int:
+    return _down(ctx, args.session)
+
+
+def cmd_proof(_args: argparse.Namespace, ctx: Context) -> int:
+    env = ctx.env()
+    record = rp.proof(ctx.ctl.pods(env), ctx.ctl.volumes(env), ctx.stamp())
+    ctx.gpu_dir.mkdir(parents=True, exist_ok=True)
+    with (ctx.gpu_dir / "teardown-proof.jsonl").open("a", encoding="utf-8", newline="\n") as out:
+        out.write(json.dumps(record, sort_keys=True) + "\n")
+    print(f"proof {record['at_utc']}: {len(record['pods'])} pods, {record['network_volumes']} network volumes")
+    return 0 if record["clean"] else 8
+
+
+def cmd_preflight(_args: argparse.Namespace, _ctx: Context | None = None) -> int:
+    values = preflight.read_env_file(ROOT / ".env")
+    lines, ready = preflight.check(
+        values, preflight.env_is_ignored(ROOT), preflight.runpodctl_ok(EXE, EXE.with_suffix(".exe.sha256"))
+    )
+    print("\n".join(lines))
+    return 0 if ready else 1
+
+
+def parser() -> argparse.ArgumentParser:
+    p = argparse.ArgumentParser(description=__doc__.splitlines()[0])
+    sub = p.add_subparsers(dest="cmd", required=True)
+    sub.add_parser("preflight")
+    s = sub.add_parser("estimate")
+    s.add_argument("--hours", type=float, required=True)
+    s.add_argument("--gpu", choices=rp.GPU_IDS, default=rp.GPU_IDS[0])
+    s = sub.add_parser("up")
+    s.add_argument("--task", choices=job.TASKS, required=True)
+    s.add_argument("--session", required=True)
+    s.add_argument("--max-hours", type=float, required=True)
+    s.add_argument("--gpu", choices=rp.GPU_IDS, default=rp.GPU_IDS[0])
+    s.add_argument("--commit", help="defaults to origin/main")
+    s.add_argument("--b-star", choices=B_ARMS, default="")
+    s.add_argument("--no-watchdog", dest="watchdog", action="store_false", help="tests only")
+    for name in ("down", "watchdog", "fetch"):
+        sub.add_parser(name).add_argument("--session", required=True)
+    s = sub.add_parser("wait")
+    s.add_argument("--session", required=True)
+    s.add_argument("--timeout-s", type=float, default=4 * 3600)
+    s.add_argument("--every-s", type=float, default=30)
+    s = sub.add_parser("push")
+    s.add_argument("--session", required=True)
+    s.add_argument("--file", type=Path, required=True)
+    s.add_argument("--name")
+    sub.add_parser("proof")
+    return p
+
+
+HANDLERS: dict[str, Callable[[argparse.Namespace, Context], int]] = {
+    "estimate": cmd_estimate, "up": cmd_up, "down": cmd_down, "watchdog": cmd_watchdog, "wait": cmd_wait,
+    "fetch": cmd_fetch, "push": cmd_push, "proof": cmd_proof,
+}  # fmt: skip
+
+
+def main(argv: list[str] | None = None, ctx: Context | None = None) -> int:
+    args = parser().parse_args(argv)
+    try:
+        if args.cmd == "preflight":
+            return cmd_preflight(args)
+        ctx = ctx or real_context()
+        if args.cmd == "up" and not args.commit:
+            done = subprocess.run(["git", "rev-parse", "origin/main"], cwd=ctx.root, capture_output=True, text=True,
+                                  check=True)  # fmt: skip
+            args.commit = done.stdout.strip()
+        return HANDLERS[args.cmd](args, ctx)
+    except rp.Refused as exc:
+        print(f"REFUSED: {exc}")
+        return 2
+
+
+if __name__ == "__main__":
+    sys.exit(main())
