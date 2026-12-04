@@ -1,0 +1,41 @@
+# Smoke train: the real LoRA training, merge and generation code on a tiny in-memory model, on CPU.
+# No download of any model; proves the pipeline runs. Its outputs are never reported.
+name: Smoke train
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: smoke-${{ github.ref }}
+  cancel-in-progress: true
+
+defaults:
+  run:
+    shell: bash -eo pipefail {0}
+
+jobs:
+  smoke:
+    name: Smoke train (CPU)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.12"
+      - name: Install CPU torch, then the training extras
+        run: |
+          pip install "torch~=2.15.0" --index-url https://download.pytorch.org/whl/cpu
+          pip install -r requirements-dev.txt -r requirements-train.txt
+      - name: Smoke test (full output kept)
+        run: python -m pytest -m torch tests/test_train_smoke.py -p no:cacheprovider 2>&1 | tee smoke-output.txt
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: smoke-output
+          path: smoke-output.txt

@@ -1,7 +1,13 @@
 version: 2
 updates:
-  # pip is added when requirements files exist (Phase 2).
   - package-ecosystem: github-actions
     directory: /
     schedule:
       interval: monthly
+  # Every pin is "~=": updates come as PRs and merge only when Tests, Smoke train and the audit pass.
+  # Training pins (requirements-train.txt) are frozen by amendment once Phase 3 starts.
+  - package-ecosystem: pip
+    directory: /
+    schedule:
+      interval: monthly
+    open-pull-requests-limit: 5
