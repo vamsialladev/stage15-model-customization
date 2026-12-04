@@ -21,6 +21,9 @@ All notable changes to this project are documented here. The format follows
   token-protected file server for results and M5 inputs, `set_env_secret.ps1` with `-Off`; tested against a fake
   `runpodctl`. Pinned public-data fetcher (`scripts/fetch_raw.py`). ADRs 0013, 0014.
 - Planted-bug proofs (`tests/mutations.toml`, CI job "Planted-bug proofs") for every guard.
+- Phase 2 documents: README (portfolio order, results "not measured yet"), SECURITY.md (threat model, OWASP LLM Top
+  10), ARCHITECTURE.md (Mermaid), model card, responsible-AI notes (NIST AI RMF, EU AI Act), video script (draft),
+  interview notes, CONTRIBUTING, `.env.example`, Makefile; offline link check in CI.
 
 ### Fixed
 

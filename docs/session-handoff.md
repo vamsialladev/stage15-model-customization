@@ -10,19 +10,25 @@
 | 2 | **No safety training data** (ADR 0005): safety training would need synthetic examples, which your rules allow only for personal information. Safety is tested on Stage 12's set with a never-trained prompt, and Stage 12's rules sit in front of anything public | Keep. The likely finding (tuning lowers model-alone safety) is itself the lesson | Safety design and the data rule |
 | 3 | **Base model** Qwen3-4B-Instruct-2507 (Apache-2.0), ADR 0001. Alternative: Phi-4-mini (MIT) | Keep Qwen3-4B | Shapes everything after |
 | 4 | **Volumes for the cost line** (an assumption): 100 / 300 / 1,000 guest messages per property per day; decision at 2 properties, base | Keep, and read the break-even volume in the memo rather than the scenario | Business assumption |
-| 5 | **Phase 3 approval** (later, not now): M3 API baseline ≤ $0.50, M4 GPU ≤ $8, M5 held-out ≤ $4 GPU + $0.50 API, inside GPU $20 / API $2 | Approve when Phase 2 is merged and the dry run passes; then set the RunPod key with the hidden-prompt script | Spend |
+| 5 | **Phase 3 approval**: M3 API baseline ≤ $0.50, M4 GPU ≤ $8 (starting with a ≤ 1 h probe, about $0.40–0.70), M5 held-out ≤ $4 GPU + $0.50 API, inside GPU $20 / API $2 | Approve M3 and the M4 probe first. Then set three keys with the hidden-prompt script (`RUNPOD_API_KEY`, `S15_POD_TOKEN -Generate`, `ANTHROPIC_API_KEY`); I fetch the pinned `runpodctl`, run `pod.py preflight`, and start nothing else | Spend |
+| 6 | **Where arm D's latency is measured.** The registration says a free GitHub runner, but the Q4_K_M file (about 2.5 GB) cannot reach one without making the model public (a release asset is limited to 2 GB, and splitting it still publishes weights) | Amendment 002: measure D's latency on the pod's CPU with 4 threads pinned, stated as such. Re-measure on a free runner in Phase 4, when the Space publishes the same file with your approval | Changes a registered measurement; publishing weights is a hard stop |
+| 7 | **Teardown backstop.** RunPod has no time-to-live on a pod; the watchdog runs on your laptop and holds it awake. If the laptop is off at the deadline, the pod bills until the next `down` | Accept for sessions ≤ 4 h that I start while you are reachable; check RunPod's billing page after each session | Spend risk |
 
 ## Status in one line
 
-M0 (plan) in progress: repos created and protected; plan, pre-registration and 12 ADRs written; plan PR next.
-Spend: **$0** of GPU $20 / API $2.
+M2 (build, $0) done: data, core, training, GPU tooling and planted-bug proofs merged with all 8 checks green;
+Phase 2 documents in review. Next: owner decisions 5–7, then the M4 probe. Spend: **$0** of GPU $20 / API $2.
 
 ## Done
 
 | Date | What |
 |---|---|
 | 2026-12-04 | Public repo `vamsialladev/stage15-model-customization` created empty; secret scanning, push protection, Dependabot alerts and security updates on **before** the first push; first commit `fc238a8` pushed through the gitleaks pre-push hook; branch protection on `main` (required checks "Secret scan", "Repo guard"; no force push, no deletion; admins included) |
-| 2026-12-04 | Private store `vamsialladev/stage15-heldout` created, cloned at the git-ignored `heldout/`; gitleaks pre-commit, pre-push and a scan job; no cases yet |
+| 2026-12-04 | Private store `vamsialladev/stage15-heldout` created, cloned at the git-ignored `heldout/`; gitleaks pre-commit, pre-push and a scan job |
+| 2026-12-04 | PR #1 plan, pre-registration 001, ADRs 0001–0012 (merged) |
+| 2026-12-04 | PR #2 data build (Stage 12 dev reproduced byte for byte, 195 contaminated rows removed, 280 held-out sealed), amendment 001, core scoring, statistics, tracing, ledger, cost model, arms, runner (merged) |
+| 2026-12-04 | PR #3 LoRA training loop, merge, CPU smoke training in CI (merged) |
+| 2026-12-04 | PR #4 GPU session tooling, self-checking pod job, pinned fetchers, `set_env_secret.ps1 -Off`, planted-bug proofs 30/30 across 11 guards, Docker image job (merged). Required checks now: Secret scan, Repo guard, Lint, Tests, Dependency audit, Smoke train (CPU), Docker image, Planted-bug proofs |
 
 ## Standing orders for this stage (owner, 2026-12-04)
 
@@ -48,3 +54,10 @@ Spend: **$0** of GPU $20 / API $2.
 | 5 | Twelve ADRs, one per major choice, all dated before any code | Brief: ADRs for every major choice |
 | 6 | Arm A uses the same 5 examples as B5 | Fairest prompting baseline; the API model gets every advantage the small model gets |
 | 7 | B has two sub-arms (B0 zero-shot, B5 five-shot); the better on dev is "B*" for the rule | The brief says "zero/few-shot"; choosing on dev keeps held-out clean |
+| 8 | Training and evaluation run on the pod from a clone of this public repo at a commit on `main`; the pod rebuilds the data and refuses unless it equals the committed manifest and seal (ADR 0013) | No volume, no key in the pod, and proof the pod used the registered data |
+| 9 | Results come back over one token-protected port; M5's adapters go up the same way and are checked against M4's SHA-256 | Nothing published, no token for any other service in the pod |
+| 10 | A pod is kept only with Secure Cloud evidence: reported `SECURE`, or no field and its price equals the Secure listing | Stage 11's pods never reported `cloudType`; requiring it would delete every pod |
+| 11 | A ≤ 1 h probe session before the M4 run | Measures memory and training speed on the real model, so M4's estimate is measured, not guessed; inside M4's $8 |
+| 12 | Planted-bug proofs reuse Stage 12's runner as is (ADR 0014) | Same method, already reviewed |
+| 13 | Dockerfile runs the test suite (no model) and is checked in CI | Docker work stays in CI, not on the laptop |
+| 14 | The video script is a draft: result lines are written from the memo after M5 | No number is spoken before it is measured |
