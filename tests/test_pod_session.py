@@ -232,6 +232,63 @@ def test_wait_saves_redacted_logs_and_stops_when_done(world) -> None:
     assert all(h == f"Bearer {TOKEN}" for h in seen)
 
 
+def test_up_gives_the_pod_a_deadline_before_the_watchdog(world) -> None:
+    ctx, _, read_state, _ = world
+    assert up(ctx) == 0
+    record = json.loads((ctx.gpu_dir / "probe-1.json").read_text(encoding="utf-8"))
+    in_pod = datetime.fromisoformat(record["in_pod_deadline_utc"])
+    laptop = datetime.fromisoformat(record["deadline_utc"])
+    assert laptop - in_pod == timedelta(minutes=pod.IN_POD_MARGIN_MIN)
+    create = next(c["argv"] for c in read_state()["calls"] if c["argv"][:2] == ["pod", "create"])
+    pod_env = json.loads(create[create.index("--env") + 1])
+    assert pod_env["S15_DEADLINE_EPOCH"] == str(int(in_pod.timestamp()))
+    assert not any(k.startswith("RUNPOD") for k in pod_env)  # RunPod sets the pod-scoped key itself
+    argv = ["up", "--task", "probe", "--session", "short", "--max-hours", "0.1", "--commit", COMMIT, "--no-watchdog"]
+    assert pod.main(argv, ctx) == 2  # 6 minutes leaves no room for the in-pod deadline
+
+
+def test_selfdelete_test_records_whether_the_pod_deleted_itself(world, capsys) -> None:
+    ctx, _, read_state, set_state = world
+    assert up(ctx) == 0
+    posts = []
+
+    def gone(req, timeout):
+        posts.append((req.get_method(), req.full_url.rsplit("/", 1)[-1], req.headers.get("Authorization")))
+        set_state(pods=[])  # RunPod removed it
+        r = Resp(b"")
+        r.status = 202
+        return r
+
+    ctx.http = gone
+    assert pod.main(["selfdelete-test", "--session", "probe-1", "--timeout-s", "60"], ctx) == 0
+    assert posts == [("POST", "selfdelete", f"Bearer {TOKEN}")]
+    record = json.loads((ctx.gpu_dir / "probe-1.json").read_text(encoding="utf-8"))
+    assert record["self_delete_test"]["pod_deleted_itself"] is True
+    assert pod.main(["down", "--session", "probe-1"], ctx) == 0  # down still runs: ledger and proof
+    assert read_state()["pods"] == []
+
+
+def test_selfdelete_test_when_the_pod_cannot_delete_itself(world, capsys) -> None:
+    ctx, _, read_state, _ = world
+    assert up(ctx, session="probe-2") == 0
+
+    def stays(req, timeout):
+        if req.get_method() == "POST":
+            r = Resp(b"")
+            r.status = 202
+            return r
+        return Resp(f"DELETE api.runpod.io -> 403 key={KEY}\n".encode())
+
+    ctx.http = stays
+    assert pod.main(["selfdelete-test", "--session", "probe-2", "--timeout-s", "30"], ctx) == 1
+    record = json.loads((ctx.gpu_dir / "probe-2.json").read_text(encoding="utf-8"))
+    test = record["self_delete_test"]
+    assert test["pod_deleted_itself"] is False and "-> 403" in test["log"] and KEY not in test["log"]
+    assert len(read_state()["pods"]) == 1  # still up: the laptop's down is the teardown
+    assert pod.main(["down", "--session", "probe-2"], ctx) == 0
+    assert read_state()["pods"] == []
+
+
 def test_wait_stops_on_a_crash_loop(world) -> None:
     ctx = world[0]
     assert up(ctx) == 0

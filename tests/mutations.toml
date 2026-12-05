@@ -260,6 +260,57 @@ find = "You triage a guest's first message for a hotel group's concierge desk."
 replace = "You triage a guest's first message for a hotel's concierge desk."
 tests = ["tests/test_prompts_frozen.py"]
 
+# --- In-pod deadline (ADR 0015) ----------------------------------------------------------------------------------
+
+[[mutation]]
+guard = "In-pod deadline"
+bug = "The pod is created without its deadline"
+file = "src/s15/pod/job.py"
+find = '''        "S15_DEADLINE_EPOCH": str(int(deadline_epoch)),'''
+replace = '''        "S15_DEADLINE_EPOCH": "0",'''
+tests = ["tests/test_pod_parts.py", "tests/test_pod_session.py"]
+
+[[mutation]]
+guard = "In-pod deadline"
+bug = "The deadline passes and nothing is deleted"
+file = "src/s15/pod/job.py"
+find = '''        self_delete("in-pod deadline reached")'''
+replace = "        pass"
+tests = ["tests/test_pod_parts.py"]
+
+[[mutation]]
+guard = "In-pod deadline"
+bug = "The pod's deadline falls after the laptop watchdog's"
+file = "scripts/pod.py"
+find = "timedelta(hours=args.max_hours, minutes=-IN_POD_MARGIN_MIN)"
+replace = "timedelta(hours=args.max_hours, minutes=IN_POD_MARGIN_MIN)"
+tests = ["tests/test_pod_session.py"]
+
+[[mutation]]
+guard = "In-pod deadline"
+bug = "Anyone can trigger the self-delete (no token)"
+file = "src/s15/pod/job.py"
+find = '''    def do_POST(self):
+        if not self._authorised():
+            return'''
+replace = '''    def do_POST(self):
+        if False:
+            return'''
+tests = ["tests/test_pod_parts.py"]
+
+[[mutation]]
+guard = "In-pod deadline"
+bug = "The self-delete gives up after the first address refuses"
+file = "src/s15/pod/job.py"
+find = '''        if code in ("200", "202", "204"):
+            return True
+    return False'''
+replace = '''        if code in ("200", "202", "204"):
+            return True
+        return False
+    return False'''
+tests = ["tests/test_pod_parts.py"]
+
 # --- API runs and held-out scoring (scripts/run_arm.py, score_heldout.py, dashboard.py) ----------------------------
 
 [[mutation]]

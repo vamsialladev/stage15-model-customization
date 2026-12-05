@@ -30,6 +30,9 @@ All notable changes to this project are documented here. The format follows
   `scripts/score_heldout.py` (seal check, scored once, public summary without per-case values),
   `scripts/dashboard.py` (cost and latency from spans; refuses spans with text), `scripts/cost_model.py`
   (scenarios, break-even). Eight more planted bugs (38 in all).
+- In-pod deadline (ADR 0015): every pod gets a deadline 5 minutes before the laptop watchdog's; at it the pod stops
+  its job and deletes itself through RunPod's API with the pod-scoped key RunPod sets inside it (never ours).
+  `pod.py selfdelete-test` tests that path in the probe. Five more planted bugs (43 in all).
 
 ### Fixed
 

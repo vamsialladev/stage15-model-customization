@@ -5,6 +5,7 @@
     .venv\\Scripts\\python.exe scripts\\pod.py up --task probe --session probe-1 --max-hours 1
     .venv\\Scripts\\python.exe scripts\\pod.py wait --session probe-1
     .venv\\Scripts\\python.exe scripts\\pod.py fetch --session probe-1
+    .venv\\Scripts\\python.exe scripts\\pod.py selfdelete-test --session probe-1   # probe: test the in-pod deadline
     .venv\\Scripts\\python.exe scripts\\pod.py down --session probe-1
     .venv\\Scripts\\python.exe scripts\\pod.py proof
     # M5 only: send M4's adapters to the pod (checked there against M4's recorded SHA-256)
@@ -51,6 +52,7 @@ EXE = ROOT / "tools" / "bin" / "runpodctl.exe"
 IMAGE = "vllm/vllm-openai@sha256:20fdb089454afbb324efa4110a2c025ff7b27cc1a086e07aa580b18df8ad1ce1"  # tag v0.34.0
 MIN_CUDA = "13.0"  # the image needs CUDA >= 13.0 (Stage 11 D-016)
 TASKS_NEEDING_AMENDMENT_002 = ("m4", "m5")
+IN_POD_MARGIN_MIN = 5  # the pod deletes itself this long before the laptop watchdog would (ADR 0015)
 
 
 @dataclass
@@ -145,14 +147,18 @@ def cmd_up(args: argparse.Namespace, ctx: Context) -> int:
         raise rp.Refused(f"a Stage 15 pod already exists ({[rp.safe(p) for p in mine]}): tear it down first")
     price = rp.find_price(ctx.ctl.gpus(env), args.gpu)
     worst = rp.check_cap(ctx.ledger(), rp.open_worst_case(_records(ctx)), price, args.max_hours)
+    if args.max_hours * 60 <= 2 * IN_POD_MARGIN_MIN:
+        raise rp.Refused(f"--max-hours must leave more than {2 * IN_POD_MARGIN_MIN} minutes")
     job_args = ["--b-star", args.b_star] if args.task == "m5" else []
-    pod_env = job.pod_env(args.commit, args.task, ctx.values["S15_POD_TOKEN"], job_args)
-    command = rp.create_args(args.session, args.gpu, IMAGE, MIN_CUDA, job.docker_args(), pod_env)
     started = ctx.stamp()
+    in_pod = datetime.fromisoformat(started) + timedelta(hours=args.max_hours, minutes=-IN_POD_MARGIN_MIN)
+    pod_env = job.pod_env(args.commit, args.task, ctx.values["S15_POD_TOKEN"], int(in_pod.timestamp()), job_args)
+    command = rp.create_args(args.session, args.gpu, IMAGE, MIN_CUDA, job.docker_args(), pod_env)
     record: dict[str, Any] = {
         "session": args.session, "task": args.task, "commit": args.commit, "image": IMAGE, "gpu": args.gpu,
         "cloud_type_requested": "SECURE", "price_per_h_listed": price, "max_hours": args.max_hours,
         "worst_case_usd": worst, "create_started_utc": started, "pod": None, "ended_utc": None,
+        "in_pod_deadline_utc": in_pod.isoformat(timespec="seconds"),
     }  # fmt: skip
     _write(path, record)
     try:
@@ -184,8 +190,42 @@ def cmd_up(args: argparse.Namespace, ctx: Context) -> int:
     if args.watchdog:
         _start_watchdog(ctx, args.session)
     print(f"up {args.session}: pod {record['pod'].get('id')} ({args.gpu}, Secure Cloud, ${price:.2f}/h)")
-    print(f"deadline {record['deadline_utc']}; worst case ${worst:.2f}")
+    print(f"in-pod deadline {record['in_pod_deadline_utc']}; laptop watchdog {record['deadline_utc']}; "
+          f"worst case ${worst:.2f}")  # fmt: skip
     return 0
+
+
+def cmd_selfdelete_test(args: argparse.Namespace, ctx: Context) -> int:
+    """Run the in-pod deadline's delete path now (after `fetch`), and record whether the pod deleted itself."""
+    path = ctx.record_path(args.session)
+    record = _read(path)
+    if record.get("ended_utc"):
+        raise rp.Refused(f"{args.session} is already down")
+    token = ctx.values["S15_POD_TOKEN"]
+    req = urllib.request.Request(  # noqa: S310 (https from record)
+        f"{record['base_url']}/selfdelete", data=b"", method="POST", headers={"Authorization": f"Bearer {token}"}
+    )
+    with ctx.http(req, 30) as resp:
+        if resp.status != 202:
+            raise rp.Refused(f"self-delete trigger answered HTTP {resp.status}")
+    pod_id = record["pod"]["id"]
+    gone = False
+    for _ in range(max(1, int(args.timeout_s / 15))):
+        ctx.sleep(15)
+        if not any(p.get("id") == pod_id for p in ctx.ctl.pods(ctx.env())):
+            gone = True
+            break
+    log = b"" if gone else (_get(ctx, f"{record['base_url']}/selfdelete.log", token) or b"")
+    record["self_delete_test"] = {
+        "at_utc": ctx.stamp(), "pod_deleted_itself": gone,
+        "log": job.redact(log.decode("utf-8", "replace"), [token, ctx.values.get("RUNPOD_API_KEY", "")])[-2000:],
+    }  # fmt: skip
+    _write(path, record)
+    print(f"self-delete test: {'the pod deleted itself' if gone else 'the pod is still up'}")
+    for line in record["self_delete_test"]["log"].splitlines()[-6:]:
+        print("  pod:", line)
+    print("now run: pod.py down --session", args.session)
+    return 0 if gone else 1
 
 
 def _start_watchdog(ctx: Context, session: str) -> None:
@@ -398,13 +438,16 @@ def parser() -> argparse.ArgumentParser:
     s.add_argument("--session", required=True)
     s.add_argument("--file", type=Path, required=True)
     s.add_argument("--name")
+    s = sub.add_parser("selfdelete-test")
+    s.add_argument("--session", required=True)
+    s.add_argument("--timeout-s", type=float, default=180)
     sub.add_parser("proof")
     return p
 
 
 HANDLERS: dict[str, Callable[[argparse.Namespace, Context], int]] = {
     "estimate": cmd_estimate, "up": cmd_up, "down": cmd_down, "watchdog": cmd_watchdog, "wait": cmd_wait,
-    "fetch": cmd_fetch, "push": cmd_push, "proof": cmd_proof,
+    "fetch": cmd_fetch, "push": cmd_push, "proof": cmd_proof, "selfdelete-test": cmd_selfdelete_test,
 }  # fmt: skip
 
 

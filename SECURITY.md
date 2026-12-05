@@ -16,7 +16,7 @@ security problem. I will reply within a week.
 | API and RunPod keys | Committed, printed, logged, or sent into the pod | Only in git-ignored `.env`, set with `scripts/set_env_secret.ps1` (hidden typing, prints the name only, `-Off` removes it); gitleaks pre-commit, pre-push and CI over the full history; secret scanning and push protection on the repo; `runpodctl` gets the key through its environment only and its raw output is never printed or stored; error text is masked; a RunPod key in the pod's environment is refused | Planted-bug proofs "Secrets" (3); `tests/test_pod_session.py` checks no key or token appears in any written file or printed line |
 | Sealed held-out cases | Seen, tuned on, or scored twice | Kept in a private store repo; only SHA-256 public; CI fails if a held-out path is tracked; write-once; checked by hash before scoring; scored once per arm (a marker refuses a second time); held-out appears only in the `m5` pod task and its answers go to the private store | Planted-bug proofs "Seal" (6) |
 | Training data | Contaminated with eval text | Exact and near-duplicate (word 3-gram Jaccard ≥ 0.8) removal across train, dev and held-out; the training builder refuses any eval text | Planted-bug proofs "Contamination" (3) |
-| Spend | A run or a forgotten pod passes the cap | Micro-dollar ledger, owner caps API $2 / GPU $20; every paid call reserves its worst case first; a GPU session's worst case plus sessions still up must fit; a detached watchdog deletes the pod at its deadline; teardown proof after every session | Planted-bug proofs "Spend cap" (4), "Teardown" (3) |
+| Spend | A run or a forgotten pod passes the cap | Micro-dollar ledger, owner caps API $2 / GPU $20; every paid call reserves its worst case first; a GPU session's worst case plus sessions still up must fit; the pod deletes itself at an in-pod deadline and a detached laptop watchdog deletes it 5 minutes later; teardown proof after every session | Planted-bug proofs "Spend cap" (4), "Teardown" (3), "In-pod deadline" (5) |
 | Isolation of the GPU work | A pod on shared community hardware | Secure Cloud requested; a pod that cannot show it is Secure Cloud is deleted at once (Stage 11's pods never reported the field, so the pod's own price must equal the Secure listing) | Planted-bug proofs "Secure Cloud only" (3) |
 | The pod's files | Anyone on the internet reading results through RunPod's proxy | A per-session random token on every request (constant-time compare); uploads limited by name pattern and size | `tests/test_pod_parts.py` file-server tests |
 | Message content in telemetry | Prompts or guest text in spans | Attribute allow-list; content attributes (`gen_ai.prompt`, `gen_ai.completion`, ...) refused; long strings refused; `check_no_text` over every span file | Planted-bug proofs "No text on spans" (2) |
@@ -39,8 +39,9 @@ security problem. I will reply within a week.
 
 ## Known gaps
 
-- The watchdog is a process on the owner's laptop: RunPod pods have no time-to-live setting (Stage 11). If the laptop
-  is off at the deadline, the pod keeps billing until the next `down`. The session's worst case assumes this risk is
-  bounded by the maximum hours, which it is not; the teardown proof at the end of each session is the backstop.
+- RunPod pods have no time-to-live setting (Stage 11). Each pod deletes itself at an in-pod deadline with the
+  pod-scoped key RunPod sets inside it (ADR 0015), 5 minutes before the laptop watchdog would. Whether that key may
+  delete its pod is not documented; the probe tests it and records the answer. If it may not, the laptop watchdog is
+  the only guard: when the laptop is off at the deadline, the pod keeps billing until the next `down`.
 - The pod's file token is in the pod's environment for the session; it protects only that session's files and is
   rotated afterwards.
