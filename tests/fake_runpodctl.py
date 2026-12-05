@@ -1,7 +1,8 @@
 """A stand-in for `runpodctl` (tests only): keeps pods in a JSON state file named by FAKE_RUNPOD_STATE.
 
 State keys: gpus, pods, volumes, next_id, create_cloud (None = field not reported, as Stage 11 saw), create_price,
-fail_create ("before" = no pod made, "after" = pod made then an error), calls (every argv, and whether a key came in).
+fail_create ("before" = no pod made, "after" = pod made then an error, "hang" = pod made, never returns),
+calls (every argv, and whether a key came in).
 A created pod's JSON carries its `env`, as a real one can: the tooling must never store or print it.
 """
 
@@ -48,6 +49,11 @@ def main(argv: list[str]) -> int:
             if state.get("fail_create") == "after":
                 code = 1
                 sys.stderr.write("wait timed out\n")
+            elif state.get("fail_create") == "hang":  # 2026-12-05: create made the pod, then never returned
+                path.write_text(json.dumps(state), encoding="utf-8")
+                import time
+
+                time.sleep(30)
             else:
                 out = pod
     else:

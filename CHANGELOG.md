@@ -34,6 +34,13 @@ All notable changes to this project are documented here. The format follows
   its job and deletes itself through RunPod's API with the pod-scoped key RunPod sets inside it (never ours).
   `pod.py selfdelete-test` tests that path in the probe. Five more planted bugs (43 in all).
 
+### Fixed (after probe-1)
+
+- A `pod create` that hung escaped as an uncaught timeout: no cleanup, no watchdog, and the error text held the
+  command line with the pod file token. Timeouts are now masked refusals (180 s), create no longer waits, the
+  watchdog starts before the create, and a failed create runs the normal `down` with proof (ADR 0016; 45 planted
+  bugs).
+
 ### Fixed
 
 - The network-guard test accepted any `OSError`, so it would have passed with the guard removed; it now requires

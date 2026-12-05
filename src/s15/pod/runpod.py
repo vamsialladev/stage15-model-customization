@@ -121,6 +121,7 @@ def create_args(
         raise Refused("the image must be pinned by digest")
     if any(k.upper().startswith("RUNPOD") for k in env):
         raise Refused("a RunPod key never goes into the pod")
+    # no --wait-for: on 2026-12-05 it hung past its own 20 m; `pod.py wait` polls instead
     return [
         "pod", "create",
         "--name", f"{NAME_PREFIX}{session}",
@@ -135,8 +136,6 @@ def create_args(
         "--ssh=false",
         "--env", json.dumps(dict(env), sort_keys=True),
         "--docker-args", docker_args,
-        "--wait-for", "running",
-        "--wait-timeout", "20m",
         "-o", "json",
     ]  # fmt: skip
 
@@ -161,7 +160,7 @@ def _as_list(data: Any, key: str) -> list[dict[str, Any]]:
 class Ctl:
     """Runs `runpodctl` with the key in its environment only. `command` is the executable (a fake one in tests)."""
 
-    def __init__(self, command: Sequence[str], api_key: str, secrets: Sequence[str] = (), timeout_s: float = 1500):
+    def __init__(self, command: Sequence[str], api_key: str, secrets: Sequence[str] = (), timeout_s: float = 180):
         if not api_key:
             raise Refused("no RunPod key")
         self.command = list(command)
@@ -176,9 +175,13 @@ class Ctl:
 
     def run(self, args: Sequence[str], base_env: Mapping[str, str]) -> Any:
         env = {k: v for k, v in base_env.items() if not k.upper().startswith("RUNPOD")} | {"RUNPOD_API_KEY": self._key}
-        done = subprocess.run(
-            [*self.command, *args], capture_output=True, text=True, env=env, check=False, timeout=self.timeout_s
-        )
+        try:
+            done = subprocess.run(
+                [*self.command, *args], capture_output=True, text=True, env=env, check=False, timeout=self.timeout_s
+            )
+        except subprocess.TimeoutExpired:
+            # never `from exc`: its text holds the whole command line, and `pod create` carries the file token
+            raise Refused(f"runpodctl {' '.join(args[:2])} did not answer within {self.timeout_s:g} s") from None
         if done.returncode != 0:
             first = (done.stderr or done.stdout or "").strip().splitlines()[:1]
             raise Refused(

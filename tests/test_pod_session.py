@@ -232,6 +232,32 @@ def test_wait_saves_redacted_logs_and_stops_when_done(world) -> None:
     assert all(h == f"Bearer {TOKEN}" for h in seen)
 
 
+def test_a_hanging_create_is_refused_cleaned_up_and_prints_no_token(world, capsys) -> None:
+    """2026-12-05, probe-1: `pod create` never returned; the timeout escaped with the whole command line in it."""
+    ctx, _, read_state, set_state = world
+    ctx.ctl.timeout_s = 3
+    set_state(fail_create="hang")
+    assert up(ctx) == 2
+    out = capsys.readouterr().out
+    assert "did not answer within 3 s" in out and TOKEN not in out and KEY not in out
+    set_state(fail_create=None)
+    assert read_state()["pods"] == []  # the pod the hung create left was found by name and deleted
+    record = json.loads((ctx.gpu_dir / "probe-1.json").read_text(encoding="utf-8"))
+    assert record["ended_utc"] and [p["name"] for p in record["deleted_at_down"]] == ["s15-probe-1"]
+    assert TOKEN not in all_written_text(ctx.root)
+
+
+def test_watchdog_starts_before_the_create(world, monkeypatch) -> None:
+    ctx, _, read_state, _ = world
+    seen: list[list[str]] = []
+    monkeypatch.setattr(pod, "_start_watchdog", lambda c, s: seen.append([x["argv"][1] for x in read_state()["calls"]]))
+    argv = ["up", "--task", "probe", "--session", "probe-1", "--max-hours", "1", "--commit", COMMIT]
+    assert pod.main(argv, ctx) == 0
+    assert len(seen) == 1 and "create" not in seen[0]
+    record = json.loads((ctx.gpu_dir / "probe-1.json").read_text(encoding="utf-8"))
+    assert record["deadline_utc"]
+
+
 def test_up_gives_the_pod_a_deadline_before_the_watchdog(world) -> None:
     ctx, _, read_state, _ = world
     assert up(ctx) == 0

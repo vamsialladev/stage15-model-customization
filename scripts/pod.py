@@ -159,23 +159,21 @@ def cmd_up(args: argparse.Namespace, ctx: Context) -> int:
         "cloud_type_requested": "SECURE", "price_per_h_listed": price, "max_hours": args.max_hours,
         "worst_case_usd": worst, "create_started_utc": started, "pod": None, "ended_utc": None,
         "in_pod_deadline_utc": in_pod.isoformat(timespec="seconds"),
+        "deadline_utc": (datetime.fromisoformat(started) + timedelta(hours=args.max_hours)).isoformat(
+            timespec="seconds"),
     }  # fmt: skip
     _write(path, record)
+    if args.watchdog:  # before the create: a create that hangs is still deleted (by name) at the deadline
+        _start_watchdog(ctx, args.session)
     try:
         pod = ctx.ctl.run(command, env)
     except rp.Refused:
-        # a create can fail after the pod exists (e.g. the wait timed out): find it and delete it
-        for p in ctx.ctl.pods(env):
-            if p.get("name") == f"{rp.NAME_PREFIX}{args.session}":
-                ctx.ctl.delete(p["id"], env)
-        record["note"] = "create failed; any pod found was deleted"
+        # a create can fail or hang after the pod exists: find it by name, delete it, prove it
+        record["note"] = "create failed; any pod found by name was deleted"
         _write(path, record)
-        _finish(ctx, args.session)
+        _down(ctx, args.session)
         raise
     record["pod"] = rp.safe(pod if isinstance(pod, dict) else {})
-    record["deadline_utc"] = (datetime.fromisoformat(started) + timedelta(hours=args.max_hours)).isoformat(
-        timespec="seconds"
-    )
     record["base_url"] = f"https://{record['pod'].get('id', '')}-{rp.PORT}.proxy.runpod.net"
     _write(path, record)
     try:
@@ -187,8 +185,6 @@ def cmd_up(args: argparse.Namespace, ctx: Context) -> int:
         _down(ctx, args.session)
         raise
     _write(path, record)
-    if args.watchdog:
-        _start_watchdog(ctx, args.session)
     print(f"up {args.session}: pod {record['pod'].get('id')} ({args.gpu}, Secure Cloud, ${price:.2f}/h)")
     print(f"in-pod deadline {record['in_pod_deadline_utc']}; laptop watchdog {record['deadline_utc']}; "
           f"worst case ${worst:.2f}")  # fmt: skip
@@ -382,11 +378,15 @@ def _down(ctx: Context, session: str) -> int:
         return cmd_proof(argparse.Namespace(), ctx)
     env = ctx.env()
     pod_id = (record.get("pod") or {}).get("id")
+    deleted = []
     for p in ctx.ctl.pods(env):  # by id and by name, so nothing of this session survives
-        if p.get("id") == pod_id or p.get("name") == f"{rp.NAME_PREFIX}{session}":
+        if (pod_id and p.get("id") == pod_id) or p.get("name") == f"{rp.NAME_PREFIX}{session}":
             ctx.ctl.delete(p["id"], env)
+            deleted.append(rp.safe(p))
+    record["deleted_at_down"] = deleted
+    _write(path, record)
     cost = _finish(ctx, session)
-    print(f"down {session}: estimated ${cost:.4f}")
+    print(f"down {session}: deleted {len(deleted)} pod(s); estimated ${cost:.4f}")
     return cmd_proof(argparse.Namespace(), ctx)
 
 
