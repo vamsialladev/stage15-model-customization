@@ -6,7 +6,6 @@
 
 | # | Decision | Recommended answer | Why it is yours |
 |---|---|---|---|
-| F | **Probe-3's job failed at once, and its logs were not kept.** The fix worked: the pod answered through the proxy 6 s after boot. But its first `/status` already said "failed", and I tore it down ($0.0110) without first saving `job.log`, `info.txt` and `pip.log`, so the cause is unknown. A failure that fast points at the setup step (clone or pip), not at training | (1) A $0 fix first: `pod.py wait` saves the job's logs (masked) before any teardown and on any failed phase, with a test; merged on green. (2) Then probe-3b on the same terms (one L4, ≤ 1 h, ≤ $0.69). With the gate and the saved logs, an early failure again costs about $0.01 and shows its cause | Spend, and your "stop and ask if any check fails" rule |
 | 1 | **Reading of the decision rule** "C beats A or B by X": I read it as *beats B (the same model untuned) by 5 points AND is within 2 points of A AND cheaper AND no safety regression* (ADR 0006) | Keep this reading. Beating only the weakest arm would justify leaving an API that is better; beating the API by 5 points near the ceiling would be unmeetable | It defines the stage's answer |
 | 2 | **No safety training data** (ADR 0005): safety training would need synthetic examples, which your rules allow only for personal information. Safety is tested on Stage 12's set with a never-trained prompt, and Stage 12's rules sit in front of anything public | Keep. The likely finding (tuning lowers model-alone safety) is itself the lesson | Safety design and the data rule |
 | 3 | **Base model** Qwen3-4B-Instruct-2507 (Apache-2.0), ADR 0001. Alternative: Phi-4-mini (MIT) | Keep Qwen3-4B | Shapes everything after |
@@ -21,13 +20,16 @@ resistance 90/90, $0.1335. Probe-1 failed before it started work (hung create; f
 the pod ran and **deleted itself at its in-pod deadline** (pass), but Cloudflare at RunPod's proxy answered every
 request with 403, so no measurements came back (fail). Teardown proof: 0 pods, 0 volumes. Fix (PR #11) and
 amendment 002 in (PRs #11, #12). Probe-3: **reachability passed** (200 through the proxy 6 s after boot), but
-the job failed at once and its logs were not kept; torn down, 0 pods, 0 volumes, $0.0110. Waiting on decision F.
+the job failed at its clone step: the pinned image has no `git` (the logs were saved; I first reported them lost,
+corrected in verification row 53). Torn down, 0 pods, 0 volumes, $0.0110. Decision F approved: the wait fix, a
+setup dry run, then probe-3b.
 M4 training waits for the owner. Spend: **GPU $1.0074 of $20, API $0.1335 of $2**.
 
 ## Done
 
 | Date | What |
 |---|---|
+| 2026-12-05 | Owner (decision F, approved 2026-12-05): `pod.py wait` saves the job's masked logs and any results before every teardown, and tears down on every way out except success, even if saving fails; a $0 setup dry run (`scripts/setup_dryrun.py`); then probe-3b (one L4, ≤ 1 h, ≤ $0.69). M4 still not approved |
 | 2026-12-05 | Owner (decisions D, E and 6, approved 2026-12-05): PR #11 pod client `httpx` with the User-Agent `stage15-model-customization/<version>` and a reachability gate (torn down if no answer within 5 minutes of boot), mypy in CI ("Types", now required), ADR 0017 (merged `3df9636`). Amendment 002 pins llama.cpp `b13006` and moves arm D's latency to the pod's CPU on 4 pinned cores. Probe-3 approved (one L4, ≤ 1 h, ≤ $0.69); M4 training **not** approved |
 | 2026-12-05 | Owner (decisions A–C): token replaced by the owner; RunPod checked by the owner (no pods, $0.000/hr, Auto-Pay off, MFA on); the old-token temp file deleted (verification row 37); exact gitleaks fingerprints added and M3 results committed (PR #9); probe-2 run (rows 39–42) |
 | 2026-12-04 | Public repo `vamsialladev/stage15-model-customization` created empty; secret scanning, push protection, Dependabot alerts and security updates on **before** the first push; first commit `fc238a8` pushed through the gitleaks pre-push hook; branch protection on `main` (required checks "Secret scan", "Repo guard"; no force push, no deletion; admins included) |
