@@ -45,7 +45,7 @@ we fine-tune?" but **"should we, at our volume, without losing safety?"**
 - **Trains the LoRA adapter with a plain PyTorch loop** (every registered setting visible), proven end to end on a
   tiny in-memory model on CPU in CI.
 - **Runs GPU work safely**: one Secure Cloud pod inside the cap, a pod that rebuilds and checks its own data, a
-  watchdog that deletes it at a deadline, and a teardown proof after every session.
+  deadline at which the pod deletes itself, a laptop watchdog behind it, and a teardown proof after every session.
 
 ## Architecture
 

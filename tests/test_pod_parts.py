@@ -23,6 +23,7 @@ from s15.pod import runpod as rp
 
 COMMIT = "b" * 40
 TOKEN = "k" * 48
+DEADLINE = 1_796_000_000
 
 
 # ---------- runpod ----------
@@ -67,7 +68,7 @@ def test_secure_evidence() -> None:
 
 
 def test_create_args_are_secure_pinned_and_keyless() -> None:
-    env = job.pod_env(COMMIT, "probe", TOKEN)
+    env = job.pod_env(COMMIT, "probe", TOKEN, DEADLINE)
     args = rp.create_args("probe-1", "NVIDIA L4", "img@sha256:" + "0" * 64, "13.0", job.docker_args(), env)
     assert args[args.index("--cloud-type") + 1] == "SECURE"
     assert args[args.index("--name") + 1] == "s15-probe-1"
@@ -124,13 +125,16 @@ def test_wrapper_script_checks_commit_and_task() -> None:
 
 
 def test_pod_env_has_no_key_and_decodes() -> None:
-    env = job.pod_env(COMMIT, "probe", TOKEN)
-    assert set(env) == {"S15_POD_SH", "S15_POD_SRV", "S15_POD_TOKEN"}
+    env = job.pod_env(COMMIT, "probe", TOKEN, DEADLINE)
+    assert set(env) == {"S15_POD_SH", "S15_POD_SRV", "S15_POD_TOKEN", "S15_DEADLINE_EPOCH"}
+    assert env["S15_DEADLINE_EPOCH"] == str(DEADLINE)
     assert base64.b64decode(env["S15_POD_SH"]).decode() == job.script(COMMIT, "probe")
     compile(base64.b64decode(env["S15_POD_SRV"]).decode(), "server", "exec")
     assert TOKEN not in job.docker_args()
     with pytest.raises(ValueError):
-        job.pod_env(COMMIT, "probe", "short")
+        job.pod_env(COMMIT, "probe", "short", DEADLINE)
+    with pytest.raises(ValueError, match="deadline"):
+        job.pod_env(COMMIT, "probe", TOKEN, 0)
 
 
 def test_wrapper_script_is_valid_bash() -> None:
@@ -169,16 +173,119 @@ def server_handler(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
     monkeypatch.setenv("S15_IN_DIR", str(tmp_path / "in"))
     (tmp_path / "serve").mkdir()
     (tmp_path / "serve" / "status").write_text("phase done; x", encoding="utf-8")
-    source = job.SERVER.rsplit("http.server.ThreadingHTTPServer", 1)[0]  # everything but serve_forever
-    ns: dict[str, object] = {}
-    exec(compile(source, "server", "exec"), ns)  # noqa: S102 - our own server source, under test
+    ns = server_namespace()
 
     def request(raw: bytes) -> bytes:
         sock = FakeSocket(raw)
         ns["Handler"](sock, ("127.0.0.1", 1), None)
         return sock.out.getvalue()
 
+    request.ns = ns  # type: ignore[attr-defined]
     return request
+
+
+def server_namespace() -> dict:
+    source = job.SERVER.rsplit("\nmain()", 1)[0]  # everything but starting the server
+    assert "serve_forever" in source and not source.rstrip().endswith("main()")
+    ns: dict[str, object] = {}
+    exec(compile(source, "server", "exec"), ns)  # noqa: S102 - our own server source, under test
+    return ns
+
+
+class FakeDelete:
+    """Stands in for RunPod's API inside the pod: answers each DELETE with the next status."""
+
+    def __init__(self, *codes: int) -> None:
+        self.codes = list(codes)
+        self.calls: list[tuple[str, str, str]] = []
+
+    def __call__(self, req, timeout):
+        import urllib.error
+
+        self.calls.append((req.get_method(), req.full_url, req.headers.get("Authorization")))
+        code = self.codes.pop(0)
+        if code >= 400:
+            raise urllib.error.HTTPError(req.full_url, code, "no", {}, None)
+        return _Ctx(type("Resp", (), {"status": code})())
+
+
+class _Ctx:
+    def __init__(self, resp) -> None:
+        self.resp = resp
+
+    def __enter__(self):
+        return self.resp
+
+    def __exit__(self, *a) -> bool:
+        return False
+
+
+def test_self_delete_uses_the_pods_own_key_and_logs_no_key(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    request = server_handler(tmp_path, monkeypatch)
+    ns = request.ns
+    monkeypatch.setenv("RUNPOD_POD_ID", "pod123")
+    monkeypatch.setenv("RUNPOD_API_KEY", "podscopedKEY999")
+    killed: list[list[str]] = []
+    ns["RUN"] = lambda argv, check: killed.append(argv)
+    fake = FakeDelete(404, 204)  # first address unknown, the second deletes
+    ns["OPEN"] = fake
+    assert ns["self_delete"]("in-pod deadline reached") is True
+    assert [c[1] for c in fake.calls] == [
+        "https://api.runpod.io/v2/pods/pod123",
+        "https://rest.runpod.io/v1/pods/pod123",
+    ]
+    assert all(c[0] == "DELETE" and c[2] == "Bearer podscopedKEY999" for c in fake.calls)
+    assert any("scripts/pod_job.py" in a for a in killed)  # the job is stopped first
+    log = (tmp_path / "serve" / "selfdelete.log").read_text(encoding="utf-8")
+    assert "-> 404" in log and "-> 204" in log and "podscopedKEY999" not in log
+    assert (tmp_path / "serve" / "status").read_text(encoding="utf-8").startswith("phase deadline")
+
+
+def test_self_delete_without_a_pod_key_says_so(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    ns = server_handler(tmp_path, monkeypatch).ns
+    monkeypatch.delenv("RUNPOD_API_KEY", raising=False)
+    monkeypatch.delenv("RUNPOD_POD_ID", raising=False)
+    ns["RUN"] = lambda argv, check: None
+    ns["OPEN"] = FakeDelete()
+    assert ns["self_delete"]("x") is False
+    assert "cannot delete itself" in (tmp_path / "serve" / "selfdelete.log").read_text(encoding="utf-8")
+    monkeypatch.setenv("RUNPOD_POD_ID", "p")
+    monkeypatch.setenv("RUNPOD_API_KEY", "k")
+    ns["OPEN"] = FakeDelete(403, 403)  # the key may not delete: both addresses refuse, recorded
+    assert ns["self_delete"]("x") is False
+    assert (tmp_path / "serve" / "selfdelete.log").read_text(encoding="utf-8").count("-> 403") == 2
+
+
+def test_in_pod_deadline_fires_the_delete(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    import time
+
+    ns = server_handler(tmp_path, monkeypatch).ns
+    fired: list[str] = []
+    ns["self_delete"] = fired.append
+    monkeypatch.setenv("S15_DEADLINE_EPOCH", str(time.time() - 1))  # already past
+    thread = ns["start_deadline"]()
+    thread.join(timeout=5)
+    assert fired == ["in-pod deadline reached"]
+    monkeypatch.setenv("S15_DEADLINE_EPOCH", "0")
+    assert ns["start_deadline"]() is None
+
+
+def test_selfdelete_trigger_needs_the_token(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    import time
+
+    request = server_handler(tmp_path, monkeypatch)
+    fired: list[str] = []
+    request.ns["self_delete"] = fired.append
+    assert b" 401 " in request(b"POST /selfdelete HTTP/1.1\r\nContent-Length: 0\r\n\r\n")
+    auth = f"Authorization: Bearer {TOKEN}\r\nContent-Length: 0\r\n"
+    assert b" 404 " in request(f"POST /other HTTP/1.1\r\n{auth}\r\n".encode())
+    assert fired == []
+    assert b" 202 " in request(f"POST /selfdelete HTTP/1.1\r\n{auth}\r\n".encode())
+    for _ in range(50):
+        if fired:
+            break
+        time.sleep(0.05)
+    assert fired == ["self-delete test from the laptop"]
 
 
 def test_file_server_needs_the_token(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
