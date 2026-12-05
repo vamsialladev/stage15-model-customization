@@ -1,0 +1,41 @@
+{
+  "base_url": "https://t447hre7eor1vt-8000.proxy.runpod.net",
+  "cloud_type_requested": "SECURE",
+  "commit": "29e492a89ef1a2b61af81234f1708cea9a87f621",
+  "create_started_utc": "2026-12-05T12:44:50+00:00",
+  "deadline_utc": "2026-12-05T13:44:50+00:00",
+  "deleted_at_down": [
+    {
+      "costPerHr": 0.69,
+      "desiredStatus": "RUNNING",
+      "gpuCount": 1,
+      "id": "t447hre7eor1vt",
+      "imageName": "vllm/vllm-openai@sha256:20fdb089454afbb324efa4110a2c025ff7b27cc1a086e07aa580b18df8ad1ce1",
+      "name": "s15-probe-3"
+    }
+  ],
+  "ended_utc": "2026-12-05T12:45:47+00:00",
+  "estimated_cost_usd": 0.011,
+  "gpu": "NVIDIA L4",
+  "image": "vllm/vllm-openai@sha256:20fdb089454afbb324efa4110a2c025ff7b27cc1a086e07aa580b18df8ad1ce1",
+  "in_pod_deadline_utc": "2026-12-05T13:39:50+00:00",
+  "max_hours": 1.0,
+  "pod": {
+    "costPerHr": 0.69,
+    "desiredStatus": "RUNNING",
+    "gpuCount": 1,
+    "id": "t447hre7eor1vt",
+    "imageName": "vllm/vllm-openai@sha256:20fdb089454afbb324efa4110a2c025ff7b27cc1a086e07aa580b18df8ad1ce1",
+    "name": "s15-probe-3"
+  },
+  "price_per_h_listed": 0.69,
+  "reachability": {
+    "after_boot_s": 6,
+    "at_utc": "2026-12-05T12:45:34+00:00",
+    "reached": true
+  },
+  "secure_evidence": "cloudType not reported; costPerHr 0.69 equals the listed Secure Cloud price",
+  "session": "probe-3",
+  "task": "probe",
+  "worst_case_usd": 0.69
+}
