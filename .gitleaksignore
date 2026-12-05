@@ -1,0 +1,9 @@
+# Exact findings reviewed and accepted by the owner (2026-12-05), one per line. No patterns, no paths.
+# results/runs/m3-A/spans.jsonl lines 1278-1282: the value "APIConnectionError" (5 connection errors in M3)
+# is read as a generic API key. Every field on those spans is on the span allow-list (verification log row 34).
+# Staged-scan fingerprints (pre-commit hook):
+results/runs/m3-A/spans.jsonl:generic-api-key:1278
+results/runs/m3-A/spans.jsonl:generic-api-key:1279
+results/runs/m3-A/spans.jsonl:generic-api-key:1280
+results/runs/m3-A/spans.jsonl:generic-api-key:1281
+results/runs/m3-A/spans.jsonl:generic-api-key:1282

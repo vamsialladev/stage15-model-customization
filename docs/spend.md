@@ -7,6 +7,8 @@ provider's console is the record of what was charged; this page tracks estimates
 | Date | Step | Kind | Approved | Estimate | Actual | Running GPU | Running API |
 |---|---|---|---|---|---|---|---|
 | 2026-12-04 | M0 plan, repos, ADRs | none | n/a | $0 | $0 | $0 | $0 |
+| 2026-12-04 | M3 arm A on dev (1,314 calls, `results/runs/m3-A`) | API | owner, 2026-12-04 (≤ $0.50) | $0.12 (worst case $0.4228) | $0.1335 (ledger, from token counts) | $0 | $0.1335 |
+| 2026-12-05 | M4a probe-1 (NVIDIA L4 Secure Cloud, $0.69/h listed): `pod create` hung; torn down by hand; no results (ADR 0016) | GPU | owner, 2026-12-04 (≤ 1 h) | $0.40–0.70 | $0.3583 charged in the ledger for the whole 31 min (01:15:31–01:46:40 UTC), because nothing shows whether a pod ran; RunPod's billing page is the record | $0.3583 | $0.1335 |
 
 ## Planned (estimates, not approved)
 

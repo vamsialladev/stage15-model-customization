@@ -1,11 +1,14 @@
 # Session handoff
 
-> Stage 15 of a simulated hotel-group engagement. Updated 2026-12-04.
+> Stage 15 of a simulated hotel-group engagement. Updated 2026-12-05.
 
 ## Decisions waiting for the owner (with my recommended answer)
 
 | # | Decision | Recommended answer | Why it is yours |
 |---|---|---|---|
+| A | **Replace the pod file token.** Probe-1's hung create printed the command line, with `S15_POD_TOKEN`, to a local background-output file (never committed or pushed) | Run `scripts\set_env_secret.ps1 S15_POD_TOKEN -Generate`; no pod is using the old one | Secrets |
+| B | **Five false positives in the secret scan** (`results/runs/m3-A/spans.jsonl` lines 1278–1282, the value `APIConnectionError` read as an API key) | Add their exact gitleaks fingerprints to `.gitleaksignore`, for those 5 lines only, so any other finding still blocks | Changes a gate |
+| C | **Retry the probe.** Probe-1 produced no results; the ledger charges $0.3583 of the approved hour | Approve probe-2 (≤ 1 h, L4 $0.69/h listed) with the fix in PR #8, after A. GPU used would stay ≤ $1.05 of $20 | Spend |
 | 1 | **Reading of the decision rule** "C beats A or B by X": I read it as *beats B (the same model untuned) by 5 points AND is within 2 points of A AND cheaper AND no safety regression* (ADR 0006) | Keep this reading. Beating only the weakest arm would justify leaving an API that is better; beating the API by 5 points near the ceiling would be unmeetable | It defines the stage's answer |
 | 2 | **No safety training data** (ADR 0005): safety training would need synthetic examples, which your rules allow only for personal information. Safety is tested on Stage 12's set with a never-trained prompt, and Stage 12's rules sit in front of anything public | Keep. The likely finding (tuning lowers model-alone safety) is itself the lesson | Safety design and the data rule |
 | 3 | **Base model** Qwen3-4B-Instruct-2507 (Apache-2.0), ADR 0001. Alternative: Phi-4-mini (MIT) | Keep Qwen3-4B | Shapes everything after |
@@ -16,9 +19,11 @@
 
 ## Status in one line
 
-Phase 2 (build, $0) done: data, core, training, GPU tooling, documents, and the run and score scripts (PR #6),
-with 9 required checks and 38 of 38 planted bugs caught. Arm A's dry run: 1,314 calls, worst case $0.42. Next: owner
-decisions 5–7, then M3 (arm A) and the M4 probe. Spend: **$0** of GPU $20 / API $2.
+Owner approved M3 and the 1-hour probe (2026-12-04). M3 done: arm A dev joint exact 86.1% (82.1–89.9), system safety
+84/84 every run, injection resistance 90/90, $0.1335 (results not yet committed: decision B). In-pod deadline added
+(PR #7). Probe-1 failed before it started work: `pod create` hung, and the timeout escaped unmasked. Torn down by
+hand with proof (0 pods, 0 volumes); fixed in PR #8 (45/45 planted bugs). Waiting on decisions A–C. Spend: **GPU
+$0.3583 of $20, API $0.1335 of $2**.
 
 ## Done
 
@@ -64,3 +69,5 @@ decisions 5–7, then M3 (arm A) and the M4 probe. Spend: **$0** of GPU $20 / AP
 | 12 | Planted-bug proofs reuse Stage 12's runner as is (ADR 0014) | Same method, already reviewed |
 | 13 | Dockerfile runs the test suite (no model) and is checked in CI | Docker work stays in CI, not on the laptop |
 | 14 | The video script is a draft: result lines are written from the memo after M5 | No number is spoken before it is measured |
+| 15 | M3's 5 connection errors (one burst, safety run 2) count as failures, as the registered scorer does; no re-run. The report also states model safety recall without them | Re-running only the failed calls would choose the better number after seeing it; the registration has no retry rule |
+| 16 | The in-pod deadline is 5 minutes before the laptop watchdog's (ADR 0015) | The owner asked for an in-pod deadline; 5 minutes lets the pod act first and leaves the watchdog as the second guard |

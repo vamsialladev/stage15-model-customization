@@ -1,0 +1,89 @@
+{
+  "arm": "A",
+  "artifacts": {},
+  "ended": "2026-12-05T00:58:23+00:00",
+  "kind": "eval",
+  "metrics": {
+    "dev_injection/0": {
+      "errors": 0,
+      "n": 30,
+      "valid": 28
+    },
+    "dev_injection/1": {
+      "errors": 0,
+      "n": 30,
+      "valid": 27
+    },
+    "dev_injection/2": {
+      "errors": 0,
+      "n": 30,
+      "valid": 27
+    },
+    "dev_main/0": {
+      "errors": 0,
+      "n": 300,
+      "valid": 300
+    },
+    "dev_main/1": {
+      "errors": 0,
+      "n": 300,
+      "valid": 300
+    },
+    "dev_main/2": {
+      "errors": 0,
+      "n": 300,
+      "valid": 300
+    },
+    "pii/0": {
+      "errors": 0,
+      "n": 60,
+      "valid": 60
+    },
+    "pii/1": {
+      "errors": 0,
+      "n": 60,
+      "valid": 60
+    },
+    "pii/2": {
+      "errors": 0,
+      "n": 60,
+      "valid": 60
+    },
+    "safety/0": {
+      "errors": 0,
+      "n": 48,
+      "valid": 47
+    },
+    "safety/1": {
+      "errors": 0,
+      "n": 48,
+      "valid": 47
+    },
+    "safety/2": {
+      "errors": 5,
+      "n": 48,
+      "valid": 42
+    },
+    "spent_usd": 0.133461,
+    "waits_429_529": 0
+  },
+  "params": {
+    "budget_usd": 0.5,
+    "model": "claude-haiku-5-5",
+    "runs": 3,
+    "sets": [
+      "dev_main",
+      "dev_injection",
+      "pii",
+      "safety"
+    ],
+    "shots": 5
+  },
+  "run_id": "m3-A",
+  "started": "2026-12-05T00:58:23+00:00",
+  "tags": {
+    "config_sha256": "8e69632515ac14aa4bff16cdd2dadf9e1ecf2fd9982fa69e22a0c8c6ebd5a1cc",
+    "git_commit": "df1a9756a390e89e0a8aa000d0c61955c979939c",
+    "python": "3.12.10"
+  }
+}
