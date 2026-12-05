@@ -11,8 +11,11 @@ from pathlib import Path
 
 import pytest
 
+import s15
 from s15.ledger import LEDGER_RELPATH, Ledger
+from s15.pod import http as podhttp
 from s15.pod import runpod as rp
+from s15.pod.http import Reply
 from scripts import pod
 
 FAKE = Path(__file__).with_name("fake_runpodctl.py")
@@ -204,14 +207,8 @@ def test_proof_fails_while_anything_is_left(world) -> None:
     assert pod.main(["proof"], ctx) == 0
 
 
-class Resp(io.BytesIO):
-    status = 200
-
-    def __enter__(self):
-        return self
-
-    def __exit__(self, *a):
-        return False
+def ok(body: bytes = b"", status: int = 200) -> Reply:
+    return Reply(status, body, "fake")
 
 
 def test_wait_saves_redacted_logs_and_stops_when_done(world) -> None:
@@ -219,17 +216,71 @@ def test_wait_saves_redacted_logs_and_stops_when_done(world) -> None:
     assert up(ctx) == 0
     seen = []
 
-    def http(req, timeout):
-        seen.append(req.headers.get("Authorization"))
-        name = req.full_url.rsplit("/", 1)[-1]
-        body = {"status": "phase done; now", "job.log": f"ok\nToken={TOKEN}\nJOB_EXIT 0"}.get(name, "facts")
-        return Resp(body.encode())
+    def http(method, url, token, body, timeout):
+        seen.append((method, token))
+        name = url.rsplit("/", 1)[-1]
+        text = {"status": "phase done; now", "job.log": f"ok\nToken={TOKEN}\nJOB_EXIT 0"}.get(name, "facts")
+        return ok(text.encode())
 
     ctx.http = http
     assert pod.main(["wait", "--session", "probe-1", "--every-s", "1", "--timeout-s", "5"], ctx) == 0
     saved = (ctx.gpu_dir / "probe-1" / "job.log").read_text(encoding="utf-8")
     assert TOKEN not in saved and "[masked]" in saved
-    assert all(h == f"Bearer {TOKEN}" for h in seen)
+    assert all(s == ("GET", TOKEN) for s in seen)
+    record = json.loads((ctx.gpu_dir / "probe-1.json").read_text(encoding="utf-8"))
+    assert record["reachability"]["reached"] is True
+
+
+def test_client_sends_an_honest_user_agent_and_the_token_only_in_its_header() -> None:
+    import httpx
+
+    seen: list[httpx.Request] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        seen.append(request)
+        return httpx.Response(403, headers={"server": "cloudflare"}, content=b"blocked")
+
+    reply = podhttp.request("GET", "https://pod1-8000.proxy.runpod.net/status", TOKEN,
+                            transport=httpx.MockTransport(handler))  # fmt: skip
+    assert reply == Reply(403, b"blocked", "cloudflare")
+    ua = seen[0].headers["user-agent"]
+    assert ua == f"stage15-model-customization/{s15.__version__}" == podhttp.USER_AGENT
+    assert "Mozilla" not in ua and "python-urllib" not in ua.lower()
+    assert seen[0].headers["authorization"] == f"Bearer {TOKEN}" and TOKEN not in str(seen[0].url)
+
+    def down(request: httpx.Request) -> httpx.Response:
+        raise httpx.ConnectError("no route", request=request)
+
+    assert podhttp.request("GET", "https://x/status", TOKEN, transport=httpx.MockTransport(down)) is None
+
+
+def test_reachability_gate_tears_down_when_the_proxy_answers_403(world, capsys) -> None:
+    """Probe-2 billed 45 minutes against a 403; the gate stops at 5 minutes after boot and tears down at once."""
+    ctx, clock, read_state, _ = world
+    assert up(ctx) == 0
+    start = clock.now()
+    ctx.http = lambda method, url, token, body, timeout: Reply(403, b"", "cloudflare")
+    assert pod.main(["wait", "--session", "probe-1", "--every-s", "30", "--timeout-s", "3600"], ctx) == 10
+    assert read_state()["pods"] == []  # torn down by the gate
+    elapsed = (clock.now() - start).total_seconds()
+    assert pod.REACH_AFTER_BOOT_S - 60 <= elapsed <= pod.REACH_AFTER_BOOT_S + 30  # fake pod booted 60 s before
+    record = json.loads((ctx.gpu_dir / "probe-1.json").read_text(encoding="utf-8"))
+    assert (
+        record["reachability"]["reached"] is False and "HTTP 403 (cloudflare)" in record["reachability"]["last_answer"]
+    )
+    assert record["ended_utc"]
+    proof = json.loads((ctx.gpu_dir / "teardown-proof.jsonl").read_text(encoding="utf-8").splitlines()[-1])
+    assert proof["clean"]
+    assert "UNREACHABLE" in capsys.readouterr().out
+
+
+def test_reachability_gate_when_the_container_never_starts(world) -> None:
+    ctx, _, read_state, set_state = world
+    assert up(ctx) == 0
+    set_state(uptime=0)
+    ctx.http = lambda method, url, token, body, timeout: None
+    assert pod.main(["wait", "--session", "probe-1", "--every-s", "30", "--timeout-s", "3600"], ctx) == 11
+    assert read_state()["pods"] == []
 
 
 def test_a_hanging_create_is_refused_cleaned_up_and_prints_no_token(world, capsys) -> None:
@@ -278,16 +329,14 @@ def test_selfdelete_test_records_whether_the_pod_deleted_itself(world, capsys) -
     assert up(ctx) == 0
     posts = []
 
-    def gone(req, timeout):
-        posts.append((req.get_method(), req.full_url.rsplit("/", 1)[-1], req.headers.get("Authorization")))
+    def gone(method, url, token, body, timeout):
+        posts.append((method, url.rsplit("/", 1)[-1], token))
         set_state(pods=[])  # RunPod removed it
-        r = Resp(b"")
-        r.status = 202
-        return r
+        return ok(status=202)
 
     ctx.http = gone
     assert pod.main(["selfdelete-test", "--session", "probe-1", "--timeout-s", "60"], ctx) == 0
-    assert posts == [("POST", "selfdelete", f"Bearer {TOKEN}")]
+    assert posts == [("POST", "selfdelete", TOKEN)]
     record = json.loads((ctx.gpu_dir / "probe-1.json").read_text(encoding="utf-8"))
     assert record["self_delete_test"]["pod_deleted_itself"] is True
     assert pod.main(["down", "--session", "probe-1"], ctx) == 0  # down still runs: ledger and proof
@@ -298,12 +347,10 @@ def test_selfdelete_test_when_the_pod_cannot_delete_itself(world, capsys) -> Non
     ctx, _, read_state, _ = world
     assert up(ctx, session="probe-2") == 0
 
-    def stays(req, timeout):
-        if req.get_method() == "POST":
-            r = Resp(b"")
-            r.status = 202
-            return r
-        return Resp(f"DELETE api.runpod.io -> 403 key={KEY}\n".encode())
+    def stays(method, url, token, body, timeout):
+        if method == "POST":
+            return ok(status=202)
+        return ok(f"DELETE api.runpod.io -> 403 key={KEY}\n".encode())
 
     ctx.http = stays
     assert pod.main(["selfdelete-test", "--session", "probe-2", "--timeout-s", "30"], ctx) == 1
@@ -324,7 +371,7 @@ def test_wait_stops_on_a_crash_loop(world) -> None:
         return {"uptimeSeconds": next(uptimes)}
 
     ctx.ctl.get = get
-    ctx.http = lambda req, timeout: Resp(b"phase job; now")
+    ctx.http = lambda method, url, token, body, timeout: ok(b"phase job; now")
     assert pod.main(["wait", "--session", "probe-1", "--every-s", "1", "--timeout-s", "10"], ctx) == 9
 
 
@@ -358,7 +405,7 @@ def test_heldout_answers_go_to_the_private_store(world) -> None:
     ctx, _, _, _ = world
     (ctx.root / "prereg" / "pins.sha256").write_text(f"{'0' * 64}  prereg/amendment-002-pins.md\n", encoding="utf-8")
     assert up(ctx, "--b-star", "B5", task="m5", session="m5-1") == 0
-    ctx.http = lambda req, timeout: Resp(tgz({"m5.json": b"{}"}))
+    ctx.http = lambda method, url, token, body, timeout: ok(tgz({"m5.json": b"{}"}))
     assert pod.main(["fetch", "--session", "m5-1"], ctx) == 0
     assert (ctx.root / "heldout" / "answers" / "m5-1" / "m5.json").exists()
     assert not (ctx.root / "results" / "pod").exists()

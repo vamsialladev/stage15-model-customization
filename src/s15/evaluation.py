@@ -34,7 +34,7 @@ def score_rows(
         if case_set not in cases or r["case_id"] not in cases[case_set]:
             raise ValueError(f"answer for an unknown case {case_set}/{r['case_id']}")
         case = cases[case_set][r["case_id"]]
-        scored = score_record(case_set, case, "" if r.get("error") else r["answer"])
+        scored = score_record(case_set, dict(case), "" if r.get("error") else r["answer"])
         rows.append({**r, **scored})
     return rows
 

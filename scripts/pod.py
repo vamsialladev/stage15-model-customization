@@ -31,8 +31,6 @@ import subprocess
 import sys
 import tarfile
 import time
-import urllib.error
-import urllib.request
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass, field
 from datetime import UTC, datetime, timedelta
@@ -43,6 +41,7 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "src"))
 
 from s15.ledger import LEDGER_RELPATH, CapError, Ledger  # noqa: E402
+from s15.pod import http as podhttp  # noqa: E402
 from s15.pod import job, preflight  # noqa: E402
 from s15.pod import runpod as rp  # noqa: E402
 from s15.pod.steps import B_ARMS, INPUT_NAME  # noqa: E402
@@ -53,6 +52,8 @@ IMAGE = "vllm/vllm-openai@sha256:20fdb089454afbb324efa4110a2c025ff7b27cc1a086e07
 MIN_CUDA = "13.0"  # the image needs CUDA >= 13.0 (Stage 11 D-016)
 TASKS_NEEDING_AMENDMENT_002 = ("m4", "m5")
 IN_POD_MARGIN_MIN = 5  # the pod deletes itself this long before the laptop watchdog would (ADR 0015)
+REACH_AFTER_BOOT_S = 300  # reachability gate (owner, 2026-12-05): an answer through the proxy within 5 min of boot
+BOOT_WITHIN_S = 900  # a container that has not started 15 min after the create is torn down too
 
 
 @dataclass
@@ -61,9 +62,8 @@ class Context:
     ctl: rp.Ctl
     values: dict[str, str]
     now: Callable[[], datetime] = field(default=lambda: datetime.now(UTC))
-    http: Callable[[urllib.request.Request, float], Any] = field(
-        default=lambda req, t: urllib.request.urlopen(req, timeout=t)  # noqa: S310 (https proxy URL from a record)
-    )
+    # (method, url, file token, body, timeout) -> Reply, or None when nothing answered; httpx (s15.pod.http)
+    http: Callable[[str, str, str, bytes | None, float], podhttp.Reply | None] = podhttp.request
     sleep: Callable[[float], None] = time.sleep
 
     @property
@@ -198,12 +198,9 @@ def cmd_selfdelete_test(args: argparse.Namespace, ctx: Context) -> int:
     if record.get("ended_utc"):
         raise rp.Refused(f"{args.session} is already down")
     token = ctx.values["S15_POD_TOKEN"]
-    req = urllib.request.Request(  # noqa: S310 (https from record)
-        f"{record['base_url']}/selfdelete", data=b"", method="POST", headers={"Authorization": f"Bearer {token}"}
-    )
-    with ctx.http(req, 30) as resp:
-        if resp.status != 202:
-            raise rp.Refused(f"self-delete trigger answered HTTP {resp.status}")
+    reply = ctx.http("POST", f"{record['base_url']}/selfdelete", token, b"", 30)
+    if reply is None or reply.status != 202:
+        raise rp.Refused(f"self-delete trigger answered {_code(reply)}")
     pod_id = record["pod"]["id"]
     gone = False
     for _ in range(max(1, int(args.timeout_s / 15))):
@@ -263,13 +260,23 @@ def cmd_watchdog(args: argparse.Namespace, ctx: Context) -> int:
         keep_awake(False)
 
 
+def _code(reply: podhttp.Reply | None) -> str:
+    return "nothing (no connection)" if reply is None else f"HTTP {reply.status} ({reply.server or 'no server name'})"
+
+
 def _get(ctx: Context, url: str, token: str, timeout: float = 30) -> bytes | None:
-    req = urllib.request.Request(url, headers={"Authorization": f"Bearer {token}"})  # noqa: S310 (https from record)
-    try:
-        with ctx.http(req, timeout) as resp:
-            return resp.read()
-    except (urllib.error.URLError, TimeoutError, OSError):
-        return None
+    """The body of a 200 answer, else None (any other status or no connection)."""
+    reply = ctx.http("GET", url, token, None, timeout)
+    return reply.body if reply is not None and reply.status == 200 else None
+
+
+def _unreachable(ctx: Context, session: str, record: dict[str, Any], reason: str, last: str, code: int) -> int:
+    """The reachability gate's abort path: record why, tear down at once (with proof), report."""
+    record["reachability"] = {"reached": False, "at_utc": ctx.stamp(), "reason": reason, "last_answer": last}
+    _write(ctx.record_path(session), record)
+    print(f"UNREACHABLE: {reason}; last answer {last}. Tearing down now.", flush=True)
+    _down(ctx, session)
+    return code
 
 
 def cmd_wait(args: argparse.Namespace, ctx: Context) -> int:
@@ -280,15 +287,36 @@ def cmd_wait(args: argparse.Namespace, ctx: Context) -> int:
     logs = ctx.gpu_dir / args.session
     uptimes: list[int] = []
     state = ""
+    created = datetime.fromisoformat(record["create_started_utc"])
+    booted: datetime | None = None
+    reached = False
     for _ in range(max(1, int(args.timeout_s / args.every_s))):
         pod = ctx.ctl.get(record["pod"]["id"], ctx.env())
         uptimes.append(int(pod.get("uptimeSeconds") or 0))
         if rp.crash_looping(uptimes):
             print(f"crash loop: the container's uptime reset twice ({uptimes[-6:]}); run down")
             return 9
-        status = _get(ctx, f"{record['base_url']}/status", token)
-        state = job.phase(status.decode("utf-8", "replace")) if status else ""
-        print(f"{ctx.stamp()} uptime {uptimes[-1]} s; phase {state or 'no answer yet'}", flush=True)
+        if booted is None and uptimes[-1] > 0:
+            booted = ctx.now() - timedelta(seconds=uptimes[-1])
+        reply = ctx.http("GET", f"{record['base_url']}/status", token, None, 30)
+        if reply is not None and reply.status == 200:
+            if not reached:
+                reached = True
+                record["reachability"] = {"reached": True, "at_utc": ctx.stamp(), "after_boot_s":
+                                          round((ctx.now() - (booted or created)).total_seconds())}  # fmt: skip
+                _write(path, record)
+            state = job.phase(reply.body.decode("utf-8", "replace"))
+        else:
+            state = ""
+            # the reachability gate (owner, 2026-12-05): no answer through the proxy within 5 minutes of boot
+            if booted is not None and ctx.now() - booted > timedelta(seconds=REACH_AFTER_BOOT_S):
+                return _unreachable(ctx, args.session, record, f"no answer through the proxy within "
+                                    f"{REACH_AFTER_BOOT_S} s of boot", _code(reply), 10)  # fmt: skip
+            if booted is None and ctx.now() - created > timedelta(seconds=BOOT_WITHIN_S):
+                return _unreachable(ctx, args.session, record, f"the container did not start within "
+                                    f"{BOOT_WITHIN_S} s of the create", _code(reply), 11)  # fmt: skip
+        shown = state or ("no answer yet: " + _code(reply))
+        print(f"{ctx.stamp()} uptime {uptimes[-1]} s; phase {shown}", flush=True)
         if state in ("done", "failed"):
             break
         ctx.sleep(args.every_s)
@@ -343,13 +371,9 @@ def cmd_push(args: argparse.Namespace, ctx: Context) -> int:
     if not INPUT_NAME.fullmatch(name):
         raise rp.Refused(f"input name {name!r} is not allowed")
     body = args.file.read_bytes()
-    req = urllib.request.Request(  # noqa: S310 (https from record)
-        f"{record['base_url']}/in/{name}", data=body, method="PUT",
-        headers={"Authorization": f"Bearer {ctx.values['S15_POD_TOKEN']}", "Content-Length": str(len(body))},
-    )  # fmt: skip
-    with ctx.http(req, 900) as resp:
-        if resp.status != 201:
-            raise rp.Refused(f"upload of {name} answered HTTP {resp.status}")
+    reply = ctx.http("PUT", f"{record['base_url']}/in/{name}", ctx.values["S15_POD_TOKEN"], body, 900)
+    if reply is None or reply.status != 201:
+        raise rp.Refused(f"upload of {name} answered {_code(reply)}")
     print(f"pushed {name} ({len(body)} bytes)")
     return 0
 

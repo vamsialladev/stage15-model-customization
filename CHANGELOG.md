@@ -34,6 +34,10 @@ All notable changes to this project are documented here. The format follows
   its job and deletes itself through RunPod's API with the pod-scoped key RunPod sets inside it (never ours).
   `pod.py selfdelete-test` tests that path in the probe. Five more planted bugs (43 in all).
 
+- Pod client and reachability gate (ADR 0017): `httpx` with the User-Agent `stage15-model-customization/<version>`
+  (probe-2's `urllib` requests got HTTP 403 from Cloudflare at RunPod's proxy); a pod that does not answer within 5
+  minutes of boot is torn down at once. `mypy` over `src/s15` and `scripts` in CI ("Types"). Three more planted bugs.
+
 ### Fixed (after probe-1)
 
 - A `pod create` that hung escaped as an uncaught timeout: no cleanup, no watchdog, and the error text held the

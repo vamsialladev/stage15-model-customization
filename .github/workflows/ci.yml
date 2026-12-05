@@ -32,6 +32,19 @@ jobs:
       - run: ruff check .
       - run: ruff format --check .
 
+  types:
+    name: Types
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.12"
+      - run: pip install -r requirements-dev.txt -r requirements-live.txt
+      - name: mypy over src/s15 and scripts (pyproject.toml [tool.mypy])
+        run: python -m mypy
+
   tests:
     name: Tests
     runs-on: ubuntu-24.04

@@ -324,8 +324,10 @@ def run_task(task: str, work: Path, out: Path, inbox: Path, b_star: str) -> dict
                 n = len(data.get("dev_main"))
                 dev_joint[int(p.arm[1:])] = entry["eval"]["dev_main/0"]["joint_exact"] / n
         elif p.name == "throughput":
-            adapters = {f"c{s}": str(work / "adapters" / f"c{s}") for s in st.SEEDS} if p.arm.startswith("C") else None
-            srv = vllm(work, f"vllm-tp-{p.arm}", adapters)
+            tp_adapters = (
+                {f"c{s}": str(work / "adapters" / f"c{s}") for s in st.SEEDS} if p.arm.startswith("C") else None
+            )
+            srv = vllm(work, f"vllm-tp-{p.arm}", tp_adapters)
             try:
                 entry["throughput"] = [throughput(p.arm, data, k) for k in (1, 8)]
             finally:
