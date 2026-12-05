@@ -6,14 +6,11 @@
 
 | # | Decision | Recommended answer | Why it is yours |
 |---|---|---|---|
-| D | **How the laptop reaches the pod.** Probe-2's pod ran, but RunPod's proxy answered every request with HTTP 403 from Cloudflare. Stage 11 reached the same proxy with `httpx`; this stage uses Python's `urllib`, a client Cloudflare commonly refuses. Options: (a) use `httpx`, as Stage 11 did, with an honest client name; (b) expose port 8000 as TCP (a public IP and port, no proxy) | (a), plus a reachability check that fails within 5 minutes of `up`, so a session can't again bill 45 minutes with no answer. I won't send a browser-like client name to get past the filter | Network path and the bot-filter rule |
-| E | **Probe-3** with the fix from D (≤ 1 h, one L4, ≤ $0.69). GPU used would stay ≤ $1.69 of $20 | Approve after D is merged; the same rules as probe-2 | Spend |
 | 1 | **Reading of the decision rule** "C beats A or B by X": I read it as *beats B (the same model untuned) by 5 points AND is within 2 points of A AND cheaper AND no safety regression* (ADR 0006) | Keep this reading. Beating only the weakest arm would justify leaving an API that is better; beating the API by 5 points near the ceiling would be unmeetable | It defines the stage's answer |
 | 2 | **No safety training data** (ADR 0005): safety training would need synthetic examples, which your rules allow only for personal information. Safety is tested on Stage 12's set with a never-trained prompt, and Stage 12's rules sit in front of anything public | Keep. The likely finding (tuning lowers model-alone safety) is itself the lesson | Safety design and the data rule |
 | 3 | **Base model** Qwen3-4B-Instruct-2507 (Apache-2.0), ADR 0001. Alternative: Phi-4-mini (MIT) | Keep Qwen3-4B | Shapes everything after |
 | 4 | **Volumes for the cost line** (an assumption): 100 / 300 / 1,000 guest messages per property per day; decision at 2 properties, base | Keep, and read the break-even volume in the memo rather than the scenario | Business assumption |
 | 5 | **Phase 3 approval**: M3 API baseline ≤ $0.50, M4 GPU ≤ $8 (starting with a ≤ 1 h probe, about $0.40–0.70), M5 held-out ≤ $4 GPU + $0.50 API, inside GPU $20 / API $2 | Approve M3 and the M4 probe first. Then set three keys with the hidden-prompt script (`RUNPOD_API_KEY`, `S15_POD_TOKEN -Generate`, `ANTHROPIC_API_KEY`); I fetch the pinned `runpodctl`, run `pod.py preflight`, and start nothing else | Spend |
-| 6 | **Where arm D's latency is measured.** The registration says a free GitHub runner, but the Q4_K_M file (about 2.5 GB) cannot reach one without making the model public (a release asset is limited to 2 GB, and splitting it still publishes weights) | Amendment 002: measure D's latency on the pod's CPU with 4 threads pinned, stated as such. Re-measure on a free runner in Phase 4, when the Space publishes the same file with your approval | Changes a registered measurement; publishing weights is a hard stop |
 | 7 | **Teardown backstop.** RunPod has no time-to-live on a pod; the watchdog runs on your laptop and holds it awake. If the laptop is off at the deadline, the pod bills until the next `down` | Accept for sessions ≤ 4 h that I start while you are reachable; check RunPod's billing page after each session | Spend risk |
 
 ## Status in one line
@@ -21,13 +18,15 @@
 M3 done and committed (PR #9): arm A dev joint exact 86.1% (82.1–89.9), system safety 84/84 every run, injection
 resistance 90/90, $0.1335. Probe-1 failed before it started work (hung create; fixed in PR #8). Probe-2 (2026-12-05):
 the pod ran and **deleted itself at its in-pod deadline** (pass), but Cloudflare at RunPod's proxy answered every
-request with 403, so no measurements came back (fail). Teardown proof: 0 pods, 0 volumes. Waiting on decisions D–E.
+request with 403, so no measurements came back (fail). Teardown proof: 0 pods, 0 volumes. Fix (PR #11) and
+amendment 002 in; probe-3 approved and next; M4 training waits for the owner.
 Spend: **GPU $0.9964 of $20, API $0.1335 of $2**.
 
 ## Done
 
 | Date | What |
 |---|---|
+| 2026-12-05 | Owner (decisions D, E and 6, approved 2026-12-05): PR #11 pod client `httpx` with the User-Agent `stage15-model-customization/<version>` and a reachability gate (torn down if no answer within 5 minutes of boot), mypy in CI ("Types", now required), ADR 0017 (merged `3df9636`). Amendment 002 pins llama.cpp `b13006` and moves arm D's latency to the pod's CPU on 4 pinned cores. Probe-3 approved (one L4, ≤ 1 h, ≤ $0.69); M4 training **not** approved |
 | 2026-12-05 | Owner (decisions A–C): token replaced by the owner; RunPod checked by the owner (no pods, $0.000/hr, Auto-Pay off, MFA on); the old-token temp file deleted (verification row 37); exact gitleaks fingerprints added and M3 results committed (PR #9); probe-2 run (rows 39–42) |
 | 2026-12-04 | Public repo `vamsialladev/stage15-model-customization` created empty; secret scanning, push protection, Dependabot alerts and security updates on **before** the first push; first commit `fc238a8` pushed through the gitleaks pre-push hook; branch protection on `main` (required checks "Secret scan", "Repo guard"; no force push, no deletion; admins included) |
 | 2026-12-04 | Private store `vamsialladev/stage15-heldout` created, cloned at the git-ignored `heldout/`; gitleaks pre-commit, pre-push and a scan job |

@@ -21,6 +21,8 @@ from s15.ledger import Ledger
 from s15.pod import job, preflight, steps
 from s15.pod import runpod as rp
 
+ROOT = Path(__file__).resolve().parents[1]
+
 COMMIT = "b" * 40
 TOKEN = "k" * 48
 DEADLINE = 1_796_000_000
@@ -332,6 +334,46 @@ def test_heldout_only_in_m5() -> None:
         steps.plan("m6")
 
 
+def test_m4_measures_arm_d_latency_after_its_quality_run() -> None:
+    names = [(s.name, s.arm) for s in steps.plan("m4")]
+    assert names[-3:] == [("merge_quantize", ""), ("eval", "D"), ("latency", "D")]
+    assert not any(s.name == "latency" for s in steps.plan("m5", "B0"))  # latency is measured on dev, in M4
+
+
+def test_llama_cpp_pins_match_amendment_002() -> None:
+    text = (ROOT / "prereg" / "amendment-002-llama-cpp-and-d-latency.md").read_text(encoding="utf-8")
+    assert steps.LLAMA_CPP["tag"] in text and steps.LLAMA_CPP["commit"] in text
+    for name, size, digest in steps.LLAMA_CPP_BUILDS.values():
+        assert name in text and digest in text and f"{size:,}" in text
+    pins = (ROOT / "prereg" / "pins.sha256").read_text(encoding="utf-8")
+    amendment = ROOT / "prereg" / "amendment-002-llama-cpp-and-d-latency.md"
+    assert f"{hashlib.sha256(amendment.read_bytes()).hexdigest()}  prereg/{amendment.name}" in pins
+
+
+def test_llama_cpp_commands() -> None:
+    url = steps.llama_release_url("llama-b13006-bin-ubuntu-x64.tar.gz")
+    assert url == "https://github.com/ggml-org/llama.cpp/releases/download/b13006/llama-b13006-bin-ubuntu-x64.tar.gz"
+    with pytest.raises(ValueError, match="pinned"):
+        steps.llama_release_url("llama-b9999-bin-ubuntu-x64.tar.gz")
+    conv = steps.convert_command("python3", "/s", "/m", "/o.gguf")
+    assert conv[1] == "/s/convert_hf_to_gguf.py" and conv[conv.index("--outtype") + 1] == "bf16"
+    assert steps.quantize_command("/q", "/in", "/out", 16) == ["/q", "/in", "/out", "Q4_K_M", "16"]
+
+
+def test_arm_d_latency_is_pinned_to_four_cores() -> None:
+    pinned = steps.pin_cpus(["llama-server", "-t", "4"], [7, 0, 3, 1, 2, 5])
+    assert pinned[:3] == ["taskset", "-c", "0,1,2,3"] and pinned[3:] == ["llama-server", "-t", "4"]
+    with pytest.raises(ValueError, match="needs 4 CPUs"):
+        steps.pin_cpus(["llama-server"], [0, 1, 2])
+
+
+def test_gpu_offload_is_read_from_the_load_log() -> None:
+    log = "llama_model_load: ...\nload_tensors: offloaded 37/37 layers to GPU\nserver is listening\n"
+    assert steps.gpu_offload(log) == (37, 37)
+    assert steps.gpu_offload("load_tensors: offloaded 0/37 layers to GPU") == (0, 37)
+    assert steps.gpu_offload("CPU only build") is None
+
+
 def test_median_seed_and_ties() -> None:
     assert steps.median_seed({13: 0.80, 42: 0.90, 1234: 0.70}) == 13
     assert steps.median_seed({13: 0.90, 42: 0.80, 1234: 0.80}) == 42
@@ -358,7 +400,13 @@ def test_server_commands() -> None:
     assert base[base.index("--host") + 1] == "127.0.0.1"  # never reachable from outside the pod
     lora = steps.vllm_command({"c42": "/a/c42", "c13": "/a/c13"})
     assert lora[-2:] == ["c13=/a/c13", "c42=/a/c42"]
-    assert steps.llama_server_command("m.gguf", 4)[steps.llama_server_command("m.gguf", 4).index("-t") + 1] == "4"
+    llama = steps.llama_server_command("m.gguf", 4)
+    assert llama[llama.index("-t") + 1] == "4" and llama[llama.index("-ngl") + 1] == "0"
+    assert llama[llama.index("--host") + 1] == "127.0.0.1"
+    gpu = steps.llama_server_command("m.gguf", 8, "/x/llama-server", gpu_layers=99)
+    assert gpu[0] == "/x/llama-server" and gpu[gpu.index("-ngl") + 1] == "99"
+    with pytest.raises(ValueError):
+        steps.llama_server_command("m.gguf", 0)
     assert steps.requests_per_hour(10, 36) == 1000
     assert steps.latency_summary([1, 2, 3, 4]) == {"n": 4, "p50": 2, "p95": 4, "mean": 2.5}
 
