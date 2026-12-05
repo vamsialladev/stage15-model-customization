@@ -353,11 +353,33 @@ tests = ["tests/test_pod_session.py"]
 
 [[mutation]]
 guard = "Reachability gate"
-bug = "The gate reports an unreachable pod but does not tear it down"
+bug = "wait's way out on failure (gate, failed phase, crash loop, timeout) does not tear the pod down"
 file = "scripts/pod.py"
-find = '''    _down(ctx, session)
+find = '''    finally:
+        _down(ctx, session)
     return code'''
-replace = '''    return code'''
+replace = '''    finally:
+        pass
+    return code'''
+tests = ["tests/test_pod_session.py"]
+
+[[mutation]]
+guard = "Logs before teardown"
+bug = "An error while saving the logs escapes and the session ends in an error"
+file = "scripts/pod.py"
+find = "    except Exception as exc:  # noqa: BLE001 (never let log saving block a teardown)"
+replace = "    except ZeroDivisionError as exc:  # noqa: BLE001"
+tests = ["tests/test_pod_session.py"]
+
+[[mutation]]
+guard = "Logs before teardown"
+bug = "A failed phase is torn down without saving its logs"
+file = "scripts/pod.py"
+find = '''    try:
+        _save_logs(ctx, session, record)
+        try:'''
+replace = '''    try:
+        try:'''
 tests = ["tests/test_pod_session.py"]
 
 # --- Arm D's build and latency (amendment 002) ------------------------------------------------------------------

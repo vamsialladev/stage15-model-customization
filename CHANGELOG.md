@@ -34,6 +34,10 @@ All notable changes to this project are documented here. The format follows
   its job and deletes itself through RunPod's API with the pod-scoped key RunPod sets inside it (never ours).
   `pod.py selfdelete-test` tests that path in the probe. Five more planted bugs (43 in all).
 
+- `pod.py wait` (owner decision F): on every way out except success (failed phase, in-pod deadline, crash loop,
+  reachability gate, timeout) it saves the job's logs, masked, then any results archive, then tears down. Saving
+  is wrapped, so a failure there never blocks the teardown. Job error lines now include `*_FAILED` markers and
+  `fatal:` lines. Three more planted bugs.
 - Amendment 002 (pinned before probe-3 and M4): llama.cpp `b13006` by commit and by each release file's size and
   SHA-256; arm D built by merge → `convert_hf_to_gguf.py` (bf16) → `llama-quantize` Q4_K_M; quality on the CUDA build
   (every layer on the GPU, checked from the load log; registered fallback: CPU build on every core); latency on the

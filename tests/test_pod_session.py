@@ -373,6 +373,77 @@ def test_wait_stops_on_a_crash_loop(world) -> None:
     ctx.ctl.get = get
     ctx.http = lambda method, url, token, body, timeout: ok(b"phase job; now")
     assert pod.main(["wait", "--session", "probe-1", "--every-s", "1", "--timeout-s", "10"], ctx) == 9
+    assert world[2]()["pods"] == []  # a crash loop is torn down too
+
+
+def test_failed_phase_saves_logs_and_results_then_tears_down(world, capsys) -> None:
+    """Probe-3: the job failed at once. Logs and any results are kept, masked, and the pod goes at once."""
+    ctx, _, read_state, _ = world
+    assert up(ctx) == 0
+    pages = {"status": b"phase failed 98; now", "job.log": b"CLONE_OR_CHECKOUT_FAILED\n",
+             "setup.log": f"fatal: could not read Token={TOKEN}\n".encode(), "info.txt": b"facts",
+             "results.tgz": tgz({"probe.json": b"{}"})}  # fmt: skip
+    order: list[str] = []
+
+    def http(method, url, token, body, timeout):
+        order.append(url.rsplit("/", 1)[-1])
+        page = pages.get(url.rsplit("/", 1)[-1])
+        return ok(page) if page is not None else ok(b"", 404)
+
+    ctx.http = http
+    assert pod.main(["wait", "--session", "probe-1", "--every-s", "30", "--timeout-s", "3600"], ctx) == 1
+    logs = ctx.gpu_dir / "probe-1"
+    assert (logs / "job.log").read_text(encoding="utf-8") == "CLONE_OR_CHECKOUT_FAILED\n"
+    setup = (logs / "setup.log").read_text(encoding="utf-8")
+    assert TOKEN not in setup and "[masked]" in setup
+    assert (ctx.root / "results" / "pod" / "probe-1" / "probe.json").exists()
+    assert order.index("job.log") < order.index("results.tgz")  # logs first, then results, then teardown
+    assert read_state()["pods"] == []
+    assert json.loads((ctx.gpu_dir / "teardown-proof.jsonl").read_text(encoding="utf-8").splitlines()[-1])["clean"]
+    out = capsys.readouterr().out
+    assert "CLONE_OR_CHECKOUT_FAILED" in out and TOKEN not in out
+
+
+def test_teardown_runs_even_when_saving_logs_fails(world, capsys) -> None:
+    ctx, _, read_state, _ = world
+    assert up(ctx) == 0
+
+    def http(method, url, token, body, timeout):
+        if url.endswith("/status"):
+            return ok(b"phase failed 97; now")
+        raise OSError("disk full")  # anything at all while saving logs or results
+
+    ctx.http = http
+    assert pod.main(["wait", "--session", "probe-1", "--every-s", "30", "--timeout-s", "3600"], ctx) == 1
+    assert read_state()["pods"] == []
+    out = capsys.readouterr().out
+    assert "saving the logs failed (OSError)" in out and "no results archive fetched" in out
+
+
+def test_teardown_runs_even_when_the_log_folder_cannot_be_written(world, monkeypatch) -> None:
+    ctx, _, read_state, _ = world
+    assert up(ctx) == 0
+    ctx.http = lambda method, url, token, body, timeout: ok(b"phase failed 1; now")
+
+    original = Path.write_text
+    logs = ctx.gpu_dir / "probe-1"
+
+    def refuse(self, *args, **kwargs):
+        if self.parent == logs:  # only the log folder is read-only; the session record still writes
+            raise PermissionError("read-only")
+        return original(self, *args, **kwargs)
+
+    monkeypatch.setattr(Path, "write_text", refuse)
+    assert pod.main(["wait", "--session", "probe-1", "--every-s", "30", "--timeout-s", "3600"], ctx) == 1
+    assert read_state()["pods"] == []
+
+
+def test_wait_timeout_tears_down(world) -> None:
+    ctx, _, read_state, _ = world
+    assert up(ctx) == 0
+    ctx.http = lambda method, url, token, body, timeout: ok(b"phase job; now")
+    assert pod.main(["wait", "--session", "probe-1", "--every-s", "30", "--timeout-s", "120"], ctx) == 12
+    assert read_state()["pods"] == []
 
 
 def tgz(members: dict[str, bytes], link: str | None = None) -> bytes:

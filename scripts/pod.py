@@ -270,21 +270,59 @@ def _get(ctx: Context, url: str, token: str, timeout: float = 30) -> bytes | Non
     return reply.body if reply is not None and reply.status == 200 else None
 
 
+POD_LOGS = ("info.txt", "setup.log", "pip.log", "job.log")
+
+
+def _save_logs(ctx: Context, session: str, record: Mapping[str, Any]) -> list[str]:
+    """Saves the job's logs, masked, into the git-ignored `results/gpu/<session>/`. Never raises: a failure here is
+    reported and the teardown that follows still runs (owner, 2026-12-05)."""
+    saved: list[str] = []
+    try:
+        token = ctx.values["S15_POD_TOKEN"]
+        secrets = [token, ctx.values.get("RUNPOD_API_KEY", "")]
+        logs = ctx.gpu_dir / session
+        for name in POD_LOGS:
+            data = _get(ctx, f"{record['base_url']}/{name}", token)
+            if data:
+                logs.mkdir(parents=True, exist_ok=True)
+                (logs / name).write_text(job.redact(data.decode("utf-8", "replace"), secrets), encoding="utf-8",
+                                         newline="\n")  # fmt: skip
+                saved.append(name)
+        print(f"logs saved ({', '.join(saved) or 'none answered'}) in results/gpu/{session}/", flush=True)
+        for name in ("setup.log", "pip.log", "job.log"):
+            text = (logs / name).read_text(encoding="utf-8") if name in saved else ""
+            for line in job.error_lines(text):
+                print(f"  {name}:", line[:300])
+    except Exception as exc:  # noqa: BLE001 (never let log saving block a teardown)
+        print(f"saving the logs failed ({type(exc).__name__}); the teardown goes ahead", flush=True)
+    return saved
+
+
+def _save_fetch_down(ctx: Context, session: str, record: Mapping[str, Any], code: int) -> int:
+    """Every way out of `wait` except success: keep what the pod can still give, then tear down whatever happens."""
+    try:
+        _save_logs(ctx, session, record)
+        try:
+            _fetch(ctx, session, record)
+        except Exception as exc:  # noqa: BLE001
+            print(f"no results archive fetched ({type(exc).__name__}: {str(exc)[:120]})", flush=True)
+    finally:
+        _down(ctx, session)
+    return code
+
+
 def _unreachable(ctx: Context, session: str, record: dict[str, Any], reason: str, last: str, code: int) -> int:
     """The reachability gate's abort path: record why, tear down at once (with proof), report."""
     record["reachability"] = {"reached": False, "at_utc": ctx.stamp(), "reason": reason, "last_answer": last}
     _write(ctx.record_path(session), record)
     print(f"UNREACHABLE: {reason}; last answer {last}. Tearing down now.", flush=True)
-    _down(ctx, session)
-    return code
+    return _save_fetch_down(ctx, session, record, code)
 
 
 def cmd_wait(args: argparse.Namespace, ctx: Context) -> int:
     path = ctx.record_path(args.session)
     record = _read(path)
     token = ctx.values["S15_POD_TOKEN"]
-    secrets = [token, ctx.values.get("RUNPOD_API_KEY", "")]
-    logs = ctx.gpu_dir / args.session
     uptimes: list[int] = []
     state = ""
     created = datetime.fromisoformat(record["create_started_utc"])
@@ -294,8 +332,8 @@ def cmd_wait(args: argparse.Namespace, ctx: Context) -> int:
         pod = ctx.ctl.get(record["pod"]["id"], ctx.env())
         uptimes.append(int(pod.get("uptimeSeconds") or 0))
         if rp.crash_looping(uptimes):
-            print(f"crash loop: the container's uptime reset twice ({uptimes[-6:]}); run down")
-            return 9
+            print(f"crash loop: the container's uptime reset twice ({uptimes[-6:]}); tearing down now")
+            return _save_fetch_down(ctx, args.session, record, 9)
         if booted is None and uptimes[-1] > 0:
             booted = ctx.now() - timedelta(seconds=uptimes[-1])
         reply = ctx.http("GET", f"{record['base_url']}/status", token, None, 30)
@@ -317,18 +355,15 @@ def cmd_wait(args: argparse.Namespace, ctx: Context) -> int:
                                     f"{BOOT_WITHIN_S} s of the create", _code(reply), 11)  # fmt: skip
         shown = state or ("no answer yet: " + _code(reply))
         print(f"{ctx.stamp()} uptime {uptimes[-1]} s; phase {shown}", flush=True)
-        if state in ("done", "failed"):
-            break
+        if state == "done":
+            _save_logs(ctx, args.session, record)  # results, the self-delete test and `down` follow by hand
+            return 0
+        if state in ("failed", "deadline"):
+            print(f"the job reports phase {state}: saving logs and results, then tearing down", flush=True)
+            return _save_fetch_down(ctx, args.session, record, 1)
         ctx.sleep(args.every_s)
-    for name in ("info.txt", "pip.log", "job.log"):
-        data = _get(ctx, f"{record['base_url']}/{name}", token)
-        if data:
-            logs.mkdir(parents=True, exist_ok=True)
-            (logs / name).write_text(job.redact(data.decode("utf-8", "replace"), secrets), encoding="utf-8",
-                                     newline="\n")  # fmt: skip
-    for line in job.error_lines((logs / "job.log").read_text(encoding="utf-8") if (logs / "job.log").exists() else ""):
-        print("  log:", line[:300])
-    return 0 if state == "done" else 1
+    print(f"wait timed out after {args.timeout_s:g} s: saving logs and results, then tearing down", flush=True)
+    return _save_fetch_down(ctx, args.session, record, 12)
 
 
 def safe_extract(archive: bytes, dest: Path) -> list[str]:
@@ -351,15 +386,19 @@ def safe_extract(archive: bytes, dest: Path) -> list[str]:
     return sorted(names)
 
 
-def cmd_fetch(args: argparse.Namespace, ctx: Context) -> int:
-    record = _read(ctx.record_path(args.session))
+def _fetch(ctx: Context, session: str, record: Mapping[str, Any]) -> list[str]:
     data = _get(ctx, f"{record['base_url']}/results.tgz", ctx.values["S15_POD_TOKEN"], timeout=600)
     if not data:
         raise rp.Refused("no results archive yet")
     # held-out answers go to the private store, never to the public tree
-    dest = (ctx.root / "heldout" / "answers" if record["task"] == "m5" else ctx.root / "results" / "pod") / args.session
+    dest = (ctx.root / "heldout" / "answers" if record["task"] == "m5" else ctx.root / "results" / "pod") / session
     names = safe_extract(data, dest)
     print(f"fetched {len(names)} files into {dest.relative_to(ctx.root).as_posix()}")
+    return names
+
+
+def cmd_fetch(args: argparse.Namespace, ctx: Context) -> int:
+    _fetch(ctx, args.session, _read(ctx.record_path(args.session)))
     return 0
 
 

@@ -241,5 +241,5 @@ def redact(text: str, secrets: list[str]) -> str:
 
 
 def error_lines(log: str, limit: int = 12) -> list[str]:
-    keys = ("error", "traceback", "exception", "job_exit", "pip_failed", "killed", "out of memory", "refused")
+    keys = ("error", "traceback", "exception", "job_exit", "_failed", "fatal:", "killed", "out of memory", "refused")
     return [ln.strip() for ln in log.splitlines() if any(k in ln.lower() for k in keys)][-limit:]
