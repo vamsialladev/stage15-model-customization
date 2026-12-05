@@ -6,6 +6,7 @@
 
 | # | Decision | Recommended answer | Why it is yours |
 |---|---|---|---|
+| G | **Probe-3b reached the pod and passed setup, but its job did not finish within the hour, and no logs came back.** The pod deleted itself at the in-pod deadline (as designed); `wait` saves logs only when it exits and did not handle a pod that was already gone. About 7 of the 55 billed minutes were the boot (image pull) | (1) A $0 fix: `wait` saves the masked logs every 5 minutes while the job runs, and treats "pod not found" as gone (save nothing more, then `down` and proof) instead of stopping with an error; tests; merged on green. (2) Reorder the probe so training (the memory and speed you asked for) runs right after the data step, and log each step's time to `job.log` as it ends. (3) Then probe-3c on the same terms (one L4, ≤ 1 h, ≤ $0.69). Even if it runs out of time again, the saved `job.log` shows the training numbers and which step was slow | Spend, and your "stop and ask if any check fails" rule |
 | 1 | **Reading of the decision rule** "C beats A or B by X": I read it as *beats B (the same model untuned) by 5 points AND is within 2 points of A AND cheaper AND no safety regression* (ADR 0006) | Keep this reading. Beating only the weakest arm would justify leaving an API that is better; beating the API by 5 points near the ceiling would be unmeetable | It defines the stage's answer |
 | 2 | **No safety training data** (ADR 0005): safety training would need synthetic examples, which your rules allow only for personal information. Safety is tested on Stage 12's set with a never-trained prompt, and Stage 12's rules sit in front of anything public | Keep. The likely finding (tuning lowers model-alone safety) is itself the lesson | Safety design and the data rule |
 | 3 | **Base model** Qwen3-4B-Instruct-2507 (Apache-2.0), ADR 0001. Alternative: Phi-4-mini (MIT) | Keep Qwen3-4B | Shapes everything after |
@@ -21,9 +22,11 @@ the pod ran and **deleted itself at its in-pod deadline** (pass), but Cloudflare
 request with 403, so no measurements came back (fail). Teardown proof: 0 pods, 0 volumes. Fix (PR #11) and
 amendment 002 in (PRs #11, #12). Probe-3: **reachability passed** (200 through the proxy 6 s after boot), but
 the job failed at its clone step: the pinned image has no `git` (the logs were saved; I first reported them lost,
-corrected in verification row 53). Torn down, 0 pods, 0 volumes, $0.0110. Decision F approved: the wait fix, a
-setup dry run, then probe-3b.
-M4 training waits for the owner. Spend: **GPU $1.0074 of $20, API $0.1335 of $2**.
+corrected in verification row 53). Torn down, 0 pods, 0 volumes, $0.0110. Decision F done: the wait fix (PR #14),
+git installed in the pod and a setup dry run (PR #15: fails on the old main, passes on the fix). Probe-3b: reached and
+set up, but the job was unfinished at the in-pod deadline and the pod deleted itself; no logs came back; 0 pods,
+0 volumes, $0.6408. Waiting on decision G. M4 training waits for the owner.
+Spend: **GPU $1.6482 of $20, API $0.1335 of $2**.
 
 ## Done
 
