@@ -6,9 +6,8 @@
 
 | # | Decision | Recommended answer | Why it is yours |
 |---|---|---|---|
-| A | **Replace the pod file token.** Probe-1's hung create printed the command line, with `S15_POD_TOKEN`, to a local background-output file (never committed or pushed) | Run `scripts\set_env_secret.ps1 S15_POD_TOKEN -Generate`; no pod is using the old one | Secrets |
-| B | **Five false positives in the secret scan** (`results/runs/m3-A/spans.jsonl` lines 1278–1282, the value `APIConnectionError` read as an API key) | Add their exact gitleaks fingerprints to `.gitleaksignore`, for those 5 lines only, so any other finding still blocks | Changes a gate |
-| C | **Retry the probe.** Probe-1 produced no results; the ledger charges $0.3583 of the approved hour | Approve probe-2 (≤ 1 h, L4 $0.69/h listed) with the fix in PR #8, after A. GPU used would stay ≤ $1.05 of $20 | Spend |
+| D | **How the laptop reaches the pod.** Probe-2's pod ran, but RunPod's proxy answered every request with HTTP 403 from Cloudflare. Stage 11 reached the same proxy with `httpx`; this stage uses Python's `urllib`, a client Cloudflare commonly refuses. Options: (a) use `httpx`, as Stage 11 did, with an honest client name; (b) expose port 8000 as TCP (a public IP and port, no proxy) | (a), plus a reachability check that fails within 5 minutes of `up`, so a session can't again bill 45 minutes with no answer. I won't send a browser-like client name to get past the filter | Network path and the bot-filter rule |
+| E | **Probe-3** with the fix from D (≤ 1 h, one L4, ≤ $0.69). GPU used would stay ≤ $1.69 of $20 | Approve after D is merged; the same rules as probe-2 | Spend |
 | 1 | **Reading of the decision rule** "C beats A or B by X": I read it as *beats B (the same model untuned) by 5 points AND is within 2 points of A AND cheaper AND no safety regression* (ADR 0006) | Keep this reading. Beating only the weakest arm would justify leaving an API that is better; beating the API by 5 points near the ceiling would be unmeetable | It defines the stage's answer |
 | 2 | **No safety training data** (ADR 0005): safety training would need synthetic examples, which your rules allow only for personal information. Safety is tested on Stage 12's set with a never-trained prompt, and Stage 12's rules sit in front of anything public | Keep. The likely finding (tuning lowers model-alone safety) is itself the lesson | Safety design and the data rule |
 | 3 | **Base model** Qwen3-4B-Instruct-2507 (Apache-2.0), ADR 0001. Alternative: Phi-4-mini (MIT) | Keep Qwen3-4B | Shapes everything after |
@@ -19,16 +18,17 @@
 
 ## Status in one line
 
-Owner approved M3 and the 1-hour probe (2026-12-04). M3 done: arm A dev joint exact 86.1% (82.1–89.9), system safety
-84/84 every run, injection resistance 90/90, $0.1335 (results not yet committed: decision B). In-pod deadline added
-(PR #7). Probe-1 failed before it started work: `pod create` hung, and the timeout escaped unmasked. Torn down by
-hand with proof (0 pods, 0 volumes); fixed in PR #8 (45/45 planted bugs). Waiting on decisions A–C. Spend: **GPU
-$0.3583 of $20, API $0.1335 of $2**.
+M3 done and committed (PR #9): arm A dev joint exact 86.1% (82.1–89.9), system safety 84/84 every run, injection
+resistance 90/90, $0.1335. Probe-1 failed before it started work (hung create; fixed in PR #8). Probe-2 (2026-12-05):
+the pod ran and **deleted itself at its in-pod deadline** (pass), but Cloudflare at RunPod's proxy answered every
+request with 403, so no measurements came back (fail). Teardown proof: 0 pods, 0 volumes. Waiting on decisions D–E.
+Spend: **GPU $0.9964 of $20, API $0.1335 of $2**.
 
 ## Done
 
 | Date | What |
 |---|---|
+| 2026-12-05 | Owner (decisions A–C): token replaced by the owner; RunPod checked by the owner (no pods, $0.000/hr, Auto-Pay off, MFA on); the old-token temp file deleted (verification row 37); exact gitleaks fingerprints added and M3 results committed (PR #9); probe-2 run (rows 39–42) |
 | 2026-12-04 | Public repo `vamsialladev/stage15-model-customization` created empty; secret scanning, push protection, Dependabot alerts and security updates on **before** the first push; first commit `fc238a8` pushed through the gitleaks pre-push hook; branch protection on `main` (required checks "Secret scan", "Repo guard"; no force push, no deletion; admins included) |
 | 2026-12-04 | Private store `vamsialladev/stage15-heldout` created, cloned at the git-ignored `heldout/`; gitleaks pre-commit, pre-push and a scan job |
 | 2026-12-04 | PR #1 plan, pre-registration 001, ADRs 0001–0012 (merged) |
