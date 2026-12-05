@@ -126,6 +126,44 @@ def test_wrapper_script_checks_commit_and_task() -> None:
     assert "--b-star B5" in job.script(COMMIT, "m5", ["--b-star", "B5"])
 
 
+def test_wrapper_installs_git_before_cloning_and_logs_the_setup() -> None:
+    """Probe-3: the pinned image has no git, so `git clone` failed at once (CLONE_OR_CHECKOUT_FAILED)."""
+    s = job.script(COMMIT, "probe")
+    assert job.ENSURE_GIT in s and s.index(job.ENSURE_GIT) < s.index("git clone")
+    assert "command -v git" in job.ENSURE_GIT and "apt-get install" in job.ENSURE_GIT
+    clone = next(line for line in s.splitlines() if "git clone" in line)
+    assert ">> $S/setup.log 2>&1" in clone  # the reason for a failed clone is kept and served
+    assert "setup.log" in job.FILES and '"/setup.log"' in job.SERVER
+    from scripts import setup_dryrun
+
+    assert setup_dryrun.wrapper_installs_git_when_missing(s)
+    assert not setup_dryrun.wrapper_installs_git_when_missing(s.replace(job.ENSURE_GIT, ""))
+
+
+def test_ensure_git_runs_apt_only_when_git_is_missing(tmp_path: Path) -> None:
+    bash = shutil.which("bash")
+    if not bash or sys.platform == "win32":
+        pytest.skip("runs in CI (ubuntu)")
+    stubs, serve = tmp_path / "bin", tmp_path / "serve"
+    stubs.mkdir()
+    serve.mkdir()
+    for tool in ("chmod",):  # PATH is the stub folder only, so the runner's real git is hidden
+        (stubs / tool).symlink_to(shutil.which(tool) or f"/usr/bin/{tool}")
+    apt = stubs / "apt-get"  # "installs" a stub git into the PATH, as apt would into /usr/bin
+    apt.write_text(f"#!/bin/sh\necho apt-get \"$@\"\nprintf '#!/bin/sh\\necho git version 9.9-stub\\n' "
+                   f"> {stubs}/git\nchmod +x {stubs}/git\n")  # fmt: skip
+    apt.chmod(0o755)
+    env = {"PATH": str(stubs), "S": str(serve)}
+    done = subprocess.run([bash, "-c", job.ENSURE_GIT], env=env, capture_output=True, text=True, check=False)
+    assert done.returncode == 0, done.stderr
+    log = (serve / "setup.log").read_text()
+    assert "git is not in the image" in log and "apt-get install -y" in log and "git version 9.9-stub" in log
+    # second run: git is there now, so apt is not called again
+    (serve / "setup.log").unlink()
+    subprocess.run([bash, "-c", job.ENSURE_GIT], env=env, capture_output=True, text=True, check=True)
+    assert "apt-get" not in (serve / "setup.log").read_text()
+
+
 def test_pod_env_has_no_key_and_decodes() -> None:
     env = job.pod_env(COMMIT, "probe", TOKEN, DEADLINE)
     assert set(env) == {"S15_POD_SH", "S15_POD_SRV", "S15_POD_TOKEN", "S15_DEADLINE_EPOCH"}

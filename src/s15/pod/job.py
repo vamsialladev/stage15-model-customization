@@ -3,7 +3,8 @@
 The pod's entrypoint is replaced by a bash script that:
 
 1. writes host facts to `info.txt` (GPU, driver, CUDA, torch, vLLM, memory, disk);
-2. clones this public repo at one commit and checks the commit, then installs `requirements-pod.txt` with the
+2. installs `git` with apt if the image has none (the pinned image has none: probe-3), clones this public repo at
+   one commit and checks the commit (output in `setup.log`), then installs `requirements-pod.txt` with the
    image's own torch, transformers and vLLM held fixed (pip fails rather than replacing them);
 3. runs `scripts/pod_job.py --task <task>`, which fetches the pinned public data, rebuilds the case sets, refuses
    unless the rebuild equals the committed manifest and seal, and does the task's work;
@@ -36,7 +37,7 @@ from s15.pod.steps import check_args
 REPO_URL = "https://github.com/vamsialladev/stage15-model-customization.git"
 POD_DIR = "/s15"
 TASKS = ("probe", "m4", "m5")
-FILES = ("status", "info.txt", "pip.log", "job.log", "results.tgz", "selfdelete.log")
+FILES = ("status", "info.txt", "setup.log", "pip.log", "job.log", "results.tgz", "selfdelete.log")
 PHASES = ("info", "setup", "job", "pack", "done", "failed", "deadline")
 # RunPod's terminate call (docs.runpod.io/api-reference-v2/pods/terminate-a-pod), then the older REST address
 SELF_DELETE_URLS = ("https://api.runpod.io/v2/pods/{}", "https://rest.runpod.io/v1/pods/{}")
@@ -47,7 +48,7 @@ import hmac, os, http.server, pathlib, re, subprocess, threading, time, urllib.e
 TOKEN = ("Bearer " + os.environ["S15_POD_TOKEN"]).encode()
 ROOT = pathlib.Path(os.environ.get("S15_SERVE_DIR", "/s15/serve"))
 INBOX = pathlib.Path(os.environ.get("S15_IN_DIR", "/s15/in"))
-FILES = {"/status", "/info.txt", "/pip.log", "/job.log", "/results.tgz", "/selfdelete.log"}
+FILES = {"/status", "/info.txt", "/setup.log", "/pip.log", "/job.log", "/results.tgz", "/selfdelete.log"}
 NAME = re.compile(r"/in/([a-z0-9][a-z0-9_.-]{0,80})")
 MAX_UPLOAD = 400_000_000
 URLS = __URLS__
@@ -147,6 +148,15 @@ main()
 """.replace("__URLS__", repr(SELF_DELETE_URLS))
 
 
+# The pinned vLLM image installs no git (probe-3; verification row 54). It runs as root, so apt can add it.
+ENSURE_GIT = r"""  if ! command -v git > /dev/null 2>&1; then
+    echo "== git is not in the image: apt-get install git" >> $S/setup.log
+    { apt-get update -qq && DEBIAN_FRONTEND=noninteractive apt-get install -y -qq --no-install-recommends git; } \
+      >> $S/setup.log 2>&1
+  fi
+  echo "== $(git --version 2>&1)" >> $S/setup.log"""
+
+
 def script(commit: str, task: str, args: Sequence[str] = ()) -> str:
     if not re.fullmatch(r"[0-9a-f]{40}", commit):
         raise ValueError("the commit must be a full 40-character SHA")
@@ -173,8 +183,10 @@ torch.cuda.is_available()); print(torch.cuda.get_device_name(0)); print('free,to
 }} > $S/info.txt 2>&1
 (
   st setup
-  if git clone -q {REPO_URL} $D/repo && cd $D/repo && git checkout -q {commit} \\
-     && [ "$(git rev-parse HEAD)" = "{commit}" ]; then
+{ENSURE_GIT}
+  if git clone -q {REPO_URL} $D/repo >> $S/setup.log 2>&1 && cd $D/repo \\
+     && git checkout -q {commit} >> $S/setup.log 2>&1 && [ "$(git rev-parse HEAD)" = "{commit}" ]; then
+    echo "== repo at {commit}" >> $S/setup.log
     python3 -m pip freeze 2>/dev/null | grep -iE '^(torch|transformers|vllm|tokenizers|safetensors)==' > $D/hold.txt
     if python3 -m pip install -q -c $D/hold.txt -r requirements-pod.txt > $S/pip.log 2>&1; then
       st job

@@ -382,6 +382,17 @@ replace = '''    try:
         try:'''
 tests = ["tests/test_pod_session.py"]
 
+[[mutation]]
+guard = "Pod setup"
+bug = "The wrapper clones without first installing git (probe-3's failure: the image has none)"
+file = "src/s15/pod/job.py"
+find = '''  st setup
+{ENSURE_GIT}
+'''
+replace = '''  st setup
+'''
+tests = ["tests/test_pod_parts.py"]
+
 # --- Arm D's build and latency (amendment 002) ------------------------------------------------------------------
 
 [[mutation]]
