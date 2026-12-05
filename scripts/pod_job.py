@@ -97,12 +97,19 @@ def step_data(work: Path) -> Data:
 
 
 class Server:
-    def __init__(self, command: list[str], health_url: str, log_path: Path, timeout_s: float = 1500) -> None:
+    def __init__(
+        self,
+        command: list[str],
+        health_url: str,
+        log_path: Path,
+        timeout_s: float = 1500,
+        env: dict[str, str] | None = None,
+    ) -> None:
         self.log_path = log_path
         log_path.parent.mkdir(parents=True, exist_ok=True)
         self._log = log_path.open("w", encoding="utf-8")
         started = time.perf_counter()
-        self.proc = subprocess.Popen(command, stdout=self._log, stderr=subprocess.STDOUT, cwd=log_path.parent)
+        self.proc = subprocess.Popen(command, stdout=self._log, stderr=subprocess.STDOUT, cwd=log_path.parent, env=env)
         while time.perf_counter() - started < timeout_s:
             if self.proc.poll() is not None:
                 self._tail()
@@ -138,6 +145,135 @@ class Server:
 
 def vllm(work: Path, name: str, adapters: dict[str, str] | None = None) -> Server:
     return Server(st.vllm_command(adapters), f"http://127.0.0.1:{st.VLLM_PORT}/health", work / "logs" / f"{name}.log")
+
+
+# ---------- llama.cpp (amendment 002) ----------
+
+
+def download_to(url: str, path: Path, size: int, digest: str) -> None:
+    """Streams a pinned release file to disk; refuses (and deletes it) unless size and SHA-256 match the pin."""
+    h, n = hashlib.sha256(), 0
+    path.parent.mkdir(parents=True, exist_ok=True)
+    req = urllib.request.Request(url, headers={"User-Agent": "stage15-pod/1"})  # noqa: S310 (pinned https source)
+    with urllib.request.urlopen(req, timeout=300) as resp, path.open("wb") as fh:  # noqa: S310
+        for chunk in iter(lambda: resp.read(1 << 20), b""):
+            h.update(chunk)
+            n += len(chunk)
+            fh.write(chunk)
+    if n != size or h.hexdigest() != digest:
+        path.unlink()
+        raise RuntimeError(f"{path.name}: {n} bytes, SHA-256 {h.hexdigest()[:12]}: not the pinned file")
+
+
+@dataclasses.dataclass(frozen=True)
+class Llama:
+    source: Path
+    quantize: Path
+    cpu_server: Path
+    cpu_env: dict[str, str]
+    cuda_server: Path
+    cuda_env: dict[str, str]
+
+
+def find_binary(folder: Path, name: str) -> Path:
+    found = sorted(p for p in folder.rglob(name) if p.is_file())
+    if not found:
+        raise RuntimeError(f"{name} is not in the {folder.name} build")
+    found[0].chmod(0o755)
+    return found[0]
+
+
+def lib_env(folder: Path) -> dict[str, str]:
+    """The build's own shared libraries first (the CUDA build also needs the cudart files beside it)."""
+    dirs = sorted({str(p.parent) for p in folder.rglob("*.so*")})
+    return dict(os.environ) | {"LD_LIBRARY_PATH": ":".join([*dirs, os.environ.get("LD_LIBRARY_PATH", "")]).rstrip(":")}
+
+
+_LLAMA: dict[str, Llama] = {}
+
+
+def llama(work: Path) -> Llama:
+    """The three pinned release files (size + SHA-256) and the source at the pinned commit, once per job."""
+    if "tools" in _LLAMA:
+        return _LLAMA["tools"]
+    base, t0 = work / "llama", time.perf_counter()
+    for kind, (name, size, digest) in st.LLAMA_CPP_BUILDS.items():
+        tgz = base / "download" / name
+        download_to(st.llama_release_url(name), tgz, size, digest)
+        target = base / ("cuda" if kind == "cudart" else kind)  # cudart's libraries sit beside the CUDA build
+        target.mkdir(parents=True, exist_ok=True)
+        with tarfile.open(tgz) as tar:
+            tar.extractall(target, filter="data")
+        tgz.unlink()
+    src, commit = base / "src", st.LLAMA_CPP["commit"]
+    subprocess.run(["git", "init", "-q", str(src)], check=True)
+    subprocess.run(["git", "-C", str(src), "fetch", "-q", "--depth", "1", st.LLAMA_CPP["repo"] + ".git", commit],
+                   check=True)  # fmt: skip
+    subprocess.run(["git", "-C", str(src), "checkout", "-q", "FETCH_HEAD"], check=True)
+    head = subprocess.run(["git", "-C", str(src), "rev-parse", "HEAD"], check=True, capture_output=True, text=True)
+    if head.stdout.strip() != commit:
+        raise RuntimeError("the llama.cpp source is not the pinned commit")
+    cpu, cuda = base / "cpu", base / "cuda"
+    _LLAMA["tools"] = Llama(src, find_binary(cpu, "llama-quantize"), find_binary(cpu, "llama-server"), lib_env(cpu),
+                            find_binary(cuda, "llama-server"), lib_env(cuda))  # fmt: skip
+    log(f"llama.cpp {st.LLAMA_CPP['tag']}: 3 release files match their pins, source at {commit[:12]}, "
+        f"{round(time.perf_counter() - t0, 1)} s")  # fmt: skip
+    return _LLAMA["tools"]
+
+
+def pod_cpus() -> list[int]:
+    """The CPUs this process may run on (the pod's cgroup can allow fewer than the host has)."""
+    if sys.platform == "linux":
+        return sorted(os.sched_getaffinity(0))
+    return list(range(os.cpu_count() or 1))
+
+
+def d_gguf(work: Path) -> Path:
+    return work / "gguf" / f"d-{st.GGUF_QUANT}.gguf"
+
+
+def llama_server(work: Path, name: str, backend: str) -> Server:
+    """backend: cuda (all layers on the GPU), cpu-all (every core), cpu4 (4 threads pinned to 4 cores: D latency)."""
+    tools, gguf, cpus = llama(work), str(d_gguf(work)), pod_cpus()
+    if backend == "cuda":
+        cmd, env = st.llama_server_command(gguf, len(cpus), str(tools.cuda_server), gpu_layers=99), tools.cuda_env
+    elif backend == "cpu-all":
+        cmd, env = st.llama_server_command(gguf, len(cpus), str(tools.cpu_server)), tools.cpu_env
+    elif backend == "cpu4":
+        cmd = st.pin_cpus(st.llama_server_command(gguf, st.D_LATENCY_THREADS, str(tools.cpu_server)), cpus)
+        env = tools.cpu_env
+    else:
+        raise ValueError(backend)
+    srv = Server(cmd, f"http://127.0.0.1:{st.LLAMA_PORT}/health", work / "logs" / f"{name}.log", 600, env)
+    if backend == "cuda":
+        layers = st.gpu_offload(srv.log_path.read_text(encoding="utf-8", errors="replace"))
+        if not layers or layers[0] != layers[1]:
+            srv.stop()  # a CUDA build that cannot reach the GPU runs on the CPU without failing: not arm D on a GPU
+            raise RuntimeError(f"the CUDA build did not put every layer on the GPU ({layers})")
+    return srv
+
+
+def d_quality_server(work: Path, name: str) -> tuple[Server, str]:
+    """Arm D's quality runs: the CUDA build first; the registered fallback is the CPU build on every core."""
+    try:
+        return llama_server(work, name, "cuda"), "cuda"
+    except RuntimeError as exc:
+        log(f"D: the CUDA build failed ({str(exc)[:200]}); registered fallback: the CPU build on every core")
+        return llama_server(work, f"{name}-cpu", "cpu-all"), "cpu-all"
+
+
+def run_logged(cmd: list[str], log_path: Path, env: dict[str, str] | None = None) -> float:
+    """Runs a tool with its output in its own log on the pod; only error lines reach job.log."""
+    log_path.parent.mkdir(parents=True, exist_ok=True)
+    t0 = time.perf_counter()
+    with log_path.open("w", encoding="utf-8") as fh:
+        done = subprocess.run(cmd, stdout=fh, stderr=subprocess.STDOUT, check=False, env=env)
+    if done.returncode != 0:
+        for line in log_path.read_text(encoding="utf-8", errors="replace").splitlines()[-200:]:
+            if any(k in line.lower() for k in ("error", "traceback", "exception")):
+                log(f"  {log_path.stem}: {line.strip()[:300]}")
+        raise RuntimeError(f"{log_path.stem} exited with {done.returncode}")
+    return round(time.perf_counter() - t0, 1)
 
 
 # ---------- evaluation ----------
@@ -238,24 +374,38 @@ def train_seed(seed: int, data: Data, out: Path, work: Path, limit: int | None =
     return metrics
 
 
-def merge_quantize(seed_name: str, work: Path, out: Path, required: bool) -> dict[str, Any]:
+def merge_quantize(seed_name: str, work: Path) -> dict[str, Any]:
+    """Arm D's model (amendment 002): merge in bf16, convert to GGUF bf16, quantize to Q4_K_M with the CPU build."""
     import torch
-    from transformers import AutoModelForCausalLM
+    from transformers import AutoModelForCausalLM, AutoTokenizer
 
     from s15.train.inprocess import merge
 
+    t0 = time.perf_counter()
     base = AutoModelForCausalLM.from_pretrained(st.MODEL_ID, revision=st.REVISION, dtype=torch.bfloat16)
     merged = merge(base, work / "adapters" / seed_name, work / "merged")
+    # the converter reads the tokenizer and its chat template from the model folder
+    AutoTokenizer.from_pretrained(st.MODEL_ID, revision=st.REVISION).save_pretrained(merged)
     del base
     gc.collect()
-    info: dict[str, Any] = {"adapter": seed_name, "merged": str(merged.name)}
-    if not all(st.LLAMA_CPP.values()):
-        if required:
-            raise RuntimeError("llama.cpp is not pinned (amendment 002)")
-        info["gguf"] = "skipped: llama.cpp not pinned yet (amendment 002)"
-        log("merge: done; GGUF skipped until llama.cpp is pinned")
-        return info
-    raise RuntimeError("GGUF build is wired in with the llama.cpp pins (amendment 002)")
+    info: dict[str, Any] = {"adapter": seed_name, "merge_s": round(time.perf_counter() - t0, 1)}
+    tools = llama(work)
+    bf16, q4 = work / "gguf" / "merged-bf16.gguf", d_gguf(work)
+    bf16.parent.mkdir(parents=True, exist_ok=True)
+    info["convert_s"] = run_logged(
+        st.convert_command(sys.executable, str(tools.source), str(merged), str(bf16)), work / "logs" / "convert.log"
+    )
+    threads = len(pod_cpus())
+    info["quantize_s"] = run_logged(
+        st.quantize_command(str(tools.quantize), str(bf16), str(q4), threads), work / "logs" / "quantize.log",
+        tools.cpu_env,
+    )  # fmt: skip
+    info |= {"gguf_bf16_bytes": bf16.stat().st_size, "gguf_bytes": q4.stat().st_size, "gguf_sha256": sha256_file(q4),
+             "quant": st.GGUF_QUANT, "llama_cpp": st.LLAMA_CPP["tag"], "quantize_threads": threads}  # fmt: skip
+    bf16.unlink()  # 8 GB; its size and the Q4_K_M file's SHA-256 are the record
+    log(f"merge {seed_name}: GGUF {st.GGUF_QUANT} {info['gguf_bytes'] / 1e9:.2f} GB in "
+        f"{info['merge_s'] + info['convert_s'] + info['quantize_s']:.0f} s")  # fmt: skip
+    return info
 
 
 # ---------- tasks ----------
@@ -293,8 +443,8 @@ def run_task(task: str, work: Path, out: Path, inbox: Path, b_star: str) -> dict
                 entry["eval"] = evaluate_subset("B0", data, out, task, 5)
             finally:
                 srv.stop()
-        elif p.name == "train_tiny":
-            entry["train"] = {k: v for k, v in train_seed(13, data, out, work, limit=32).items() if k != "loss_curve"}
+        elif p.name == "train_tiny":  # 320 rows = 20 optimizer steps: enough to time a step and read peak memory
+            entry["train"] = {k: v for k, v in train_seed(13, data, out, work, limit=320).items() if k != "loss_curve"}
         elif p.name == "serve_lora_smoke":
             srv = vllm(work, "vllm-lora", {"cprobe": str(work / "adapters" / "cprobe")})
             entry["load_s"] = srv.load_s
@@ -303,7 +453,18 @@ def run_task(task: str, work: Path, out: Path, inbox: Path, b_star: str) -> dict
             finally:
                 srv.stop()
         elif p.name == "merge_quantize_smoke":
-            entry["merge"] = merge_quantize("cprobe", work, out, required=False)
+            entry["merge"] = merge_quantize("cprobe", work)
+            srv, entry["d_backend"] = d_quality_server(work, "llama-d-smoke")
+            entry["load_s"] = srv.load_s
+            try:
+                entry["eval"] = evaluate_subset("D", data, out, task, 5)
+            finally:
+                srv.stop()
+            srv = llama_server(work, "llama-d-cpu4", "cpu4")
+            try:
+                entry["latency_cpu4"] = throughput("D", data, 1, 5)
+            finally:
+                srv.stop()
         elif p.name == "train":
             seed = int(p.arm[1:])
             entry["train"] = {k: v for k, v in train_seed(seed, data, out, work).items() if k != "loss_curve"}
@@ -336,9 +497,20 @@ def run_task(task: str, work: Path, out: Path, inbox: Path, b_star: str) -> dict
             seed = st.median_seed(dev_joint) if task == "m4" else json.loads(
                 (ROOT / "results" / "m4" / "median_seed.json").read_text(encoding="utf-8"))["seed"]  # fmt: skip
             entry["median_seed"] = seed
-            entry["merge"] = merge_quantize(f"c{seed}", work, out, required=True)
+            entry["merge"] = merge_quantize(f"c{seed}", work)
         elif p.name == "eval" and p.arm == "D":
-            raise RuntimeError("arm D's server is wired in with the llama.cpp pins (amendment 002)")
+            srv, entry["backend"] = d_quality_server(work, "llama-d")
+            try:
+                entry["eval"] = evaluate("D", p.case_sets, p.repeats, data, out, task)
+            finally:
+                srv.stop()
+        elif p.name == "latency" and p.arm == "D":  # amendment 002: pod CPU, 4 threads pinned to 4 cores
+            srv = llama_server(work, "llama-d-latency", "cpu4")
+            try:
+                entry["latency"] = throughput("D", data, 1, st.D_LATENCY_CASES)
+                entry["cpus"] = st.D_LATENCY_THREADS
+            finally:
+                srv.stop()
         else:
             raise RuntimeError(f"no handler for step {p}")
         entry["seconds"] = round(time.perf_counter() - t0, 1)

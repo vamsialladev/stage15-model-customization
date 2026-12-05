@@ -34,6 +34,11 @@ All notable changes to this project are documented here. The format follows
   its job and deletes itself through RunPod's API with the pod-scoped key RunPod sets inside it (never ours).
   `pod.py selfdelete-test` tests that path in the probe. Five more planted bugs (43 in all).
 
+- Amendment 002 (pinned before probe-3 and M4): llama.cpp `b13006` by commit and by each release file's size and
+  SHA-256; arm D built by merge → `convert_hf_to_gguf.py` (bf16) → `llama-quantize` Q4_K_M; quality on the CUDA build
+  (every layer on the GPU, checked from the load log; registered fallback: CPU build on every core); latency on the
+  pod's CPU, 4 threads pinned to 4 cores, 100 dev cases. The probe now trains 320 rows (20 steps) and smoke-tests
+  arm D on both backends. Three more planted bugs.
 - Pod client and reachability gate (ADR 0017): `httpx` with the User-Agent `stage15-model-customization/<version>`
   (probe-2's `urllib` requests got HTTP 403 from Cloudflare at RunPod's proxy); a pod that does not answer within 5
   minutes of boot is torn down at once. `mypy` over `src/s15` and `scripts` in CI ("Types"). Three more planted bugs.

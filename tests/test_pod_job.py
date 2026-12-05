@@ -2,8 +2,11 @@
 
 from __future__ import annotations
 
+import hashlib
+import io
 import json
 from pathlib import Path
+from typing import ClassVar
 
 import pytest
 
@@ -60,6 +63,92 @@ def test_job_refuses_heldout_outside_m5(tmp_path: Path, monkeypatch: pytest.Monk
     monkeypatch.setattr(st, "plan", lambda task, b_star="": sneaky)
     with pytest.raises(RuntimeError, match="held-out"):
         pod_job.run_task("m4", tmp_path, tmp_path / "out", tmp_path / "in", "")
+
+
+class FakeResp(io.BytesIO):
+    def __enter__(self) -> FakeResp:
+        return self
+
+    def __exit__(self, *exc: object) -> None:
+        self.close()
+
+
+def test_release_files_must_match_their_pins(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    payload = b"llama" * 1000
+    seen: list[str] = []
+
+    def fake_open(req, timeout):
+        seen.append(req.full_url)
+        return FakeResp(payload)
+
+    monkeypatch.setattr(pod_job.urllib.request, "urlopen", fake_open)
+    good = tmp_path / "ok.tgz"
+    pod_job.download_to("https://example.invalid/ok.tgz", good, len(payload), hashlib.sha256(payload).hexdigest())
+    assert good.read_bytes() == payload
+    bad = tmp_path / "bad.tgz"
+    with pytest.raises(RuntimeError, match="not the pinned file"):
+        pod_job.download_to("https://example.invalid/bad.tgz", bad, len(payload), "0" * 64)
+    assert not bad.exists()  # a file that fails its pin is not left for anything to use
+    with pytest.raises(RuntimeError, match="not the pinned file"):
+        pod_job.download_to("https://example.invalid/b.tgz", bad, len(payload) + 1, hashlib.sha256(payload).hexdigest())
+
+
+def test_builds_are_found_with_their_own_libraries(tmp_path: Path) -> None:
+    (tmp_path / "cuda" / "build" / "bin").mkdir(parents=True)
+    (tmp_path / "cuda" / "build" / "bin" / "llama-server").write_bytes(b"")
+    (tmp_path / "cuda" / "build" / "bin" / "libggml-cuda.so").write_bytes(b"")
+    (tmp_path / "cuda" / "lib").mkdir()
+    (tmp_path / "cuda" / "lib" / "libcudart.so.13").write_bytes(b"")
+    assert pod_job.find_binary(tmp_path / "cuda", "llama-server").name == "llama-server"
+    with pytest.raises(RuntimeError, match="not in the cuda build"):
+        pod_job.find_binary(tmp_path / "cuda", "llama-quantize")
+    path = pod_job.lib_env(tmp_path / "cuda")["LD_LIBRARY_PATH"]  # ':'-joined (on Linux, the pod)
+    assert path.startswith(str(tmp_path / "cuda" / "build" / "bin")) and str(tmp_path / "cuda" / "lib") in path
+
+
+class FakeServer:
+    started: ClassVar[list[list[str]]] = []
+    cuda_layers = "37/37"
+
+    def __init__(self, command, health_url, log_path, timeout_s=1500, env=None) -> None:
+        FakeServer.started.append(command)
+        self.log_path, self.load_s, self.stopped = log_path, 1.0, False
+        log_path.parent.mkdir(parents=True, exist_ok=True)
+        layers = FakeServer.cuda_layers if "99" in command else "0/37"
+        log_path.write_text(f"load_tensors: offloaded {layers} layers to GPU\n", encoding="utf-8")
+
+    def stop(self) -> None:
+        self.stopped = True
+
+
+def fake_tools(tmp_path: Path) -> pod_job.Llama:
+    return pod_job.Llama(tmp_path, tmp_path / "q", tmp_path / "cpu-server", {}, tmp_path / "cuda-server", {})
+
+
+def test_arm_d_servers(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    FakeServer.started, FakeServer.cuda_layers = [], "37/37"
+    monkeypatch.setattr(pod_job, "Server", FakeServer)
+    monkeypatch.setattr(pod_job, "llama", lambda work: fake_tools(tmp_path))
+    monkeypatch.setattr(pod_job, "pod_cpus", lambda: list(range(16)))
+    _, backend = pod_job.d_quality_server(tmp_path, "d")
+    assert backend == "cuda" and FakeServer.started[-1][0] == str(tmp_path / "cuda-server")
+    pod_job.llama_server(tmp_path, "lat", "cpu4")
+    cmd = FakeServer.started[-1]
+    assert cmd[:3] == ["taskset", "-c", "0,1,2,3"] and cmd[cmd.index("-t") + 1] == "4"
+    assert cmd[3] == str(tmp_path / "cpu-server") and cmd[cmd.index("-ngl") + 1] == "0"
+
+
+def test_arm_d_falls_back_to_the_cpu_build_when_cuda_misses_the_gpu(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    FakeServer.started, FakeServer.cuda_layers = [], "0/37"  # the CUDA build started but put no layer on the GPU
+    monkeypatch.setattr(pod_job, "Server", FakeServer)
+    monkeypatch.setattr(pod_job, "llama", lambda work: fake_tools(tmp_path))
+    monkeypatch.setattr(pod_job, "pod_cpus", lambda: list(range(8)))
+    _, backend = pod_job.d_quality_server(tmp_path, "d")
+    assert backend == "cpu-all" and len(FakeServer.started) == 2
+    cmd = FakeServer.started[-1]
+    assert cmd[0] == str(tmp_path / "cpu-server") and cmd[cmd.index("-t") + 1] == "8"
 
 
 def test_arm_endpoints_stay_on_the_pod() -> None:

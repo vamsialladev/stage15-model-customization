@@ -21,8 +21,24 @@ VLLM_PORT = 8001  # local to the pod; the outside sees only the file server on 8
 LLAMA_PORT = 8002
 MAX_MODEL_LEN = 4096
 
-# Pinned in amendment 002 (before M4). Until then the tasks that need them refuse and the probe records a skip.
-LLAMA_CPP: dict[str, str | None] = {"tag": None, "source_sha256": None, "bin_zip": None, "bin_sha256": None}
+# Pinned in amendment 002 (prereg/amendment-002-llama-cpp-and-d-latency.md), before M4 and before probe-3.
+LLAMA_CPP = {
+    "repo": "https://github.com/ggml-org/llama.cpp",
+    "tag": "b13006",
+    "commit": "0379ee269bce6accf30c7f09a2eb81d1ecf21ddf",  # source for convert_hf_to_gguf.py and its gguf-py
+}
+# kind -> (release file, bytes, SHA-256). cpu: quantize + arm D latency; cuda + cudart: arm D quality on the GPU.
+LLAMA_CPP_BUILDS: dict[str, tuple[str, int, str]] = {
+    "cpu": ("llama-b13006-bin-ubuntu-x64.tar.gz", 23_788_317,
+            "f7e7c9f669995948247a9031e495bc512159739440597e2ade05d54ec90893d7"),
+    "cuda": ("llama-b13006-bin-ubuntu-cuda-13.5-x64.tar.gz", 233_712_766,
+             "20c989dc54d679e94149d0dcb8527176be42d73c90533fdef3692bbc34df0181"),
+    "cudart": ("cudart-llama-b13006-bin-ubuntu-cuda-13.5-x64.tar.gz", 444_079_702,
+               "610cd23efa929549a8f005cd884f0701bfda871f6fe07131e194d09ee1044745"),
+}  # fmt: skip
+D_LATENCY_THREADS = 4  # arm D latency: 4 CPU threads pinned to 4 cores (amendment 002)
+D_LATENCY_CASES = 100  # the first 100 dev main cases, one request at a time (M4 only)
+GGUF_QUANT = "Q4_K_M"
 
 DEV_SETS = ("dev_main", "dev_injection", "pii", "safety")
 HELDOUT_SETS = ("heldout_main", "heldout_injection")
@@ -60,6 +76,7 @@ def plan(task: str, b_star: str = "") -> list[Step]:
             Step("throughput", f"C{SEEDS[0]}", ("dev_main",)),
             Step("merge_quantize"),
             Step("eval", "D", DEV_SETS),
+            Step("latency", "D", ("dev_main",)),  # amendment 002: pod CPU, 4 pinned cores, 100 cases
         ]
     if task == "m5":
         if b_star not in B_ARMS:
@@ -132,9 +149,44 @@ def vllm_command(adapters: Mapping[str, str] | None = None) -> list[str]:
     return cmd
 
 
-def llama_server_command(gguf: str, threads: int) -> list[str]:
-    return ["llama-server", "-m", gguf, "--host", "127.0.0.1", "--port", str(LLAMA_PORT), "-t", str(threads),
-            "-c", str(MAX_MODEL_LEN), "--jinja", "--seed", "0"]  # fmt: skip
+def llama_release_url(name: str) -> str:
+    if name not in {b[0] for b in LLAMA_CPP_BUILDS.values()}:
+        raise ValueError(f"{name} is not a pinned llama.cpp release file")
+    return f"{LLAMA_CPP['repo']}/releases/download/{LLAMA_CPP['tag']}/{name}"
+
+
+def llama_server_command(gguf: str, threads: int, binary: str = "llama-server", gpu_layers: int = 0) -> list[str]:
+    """One llama.cpp server on 127.0.0.1 with greedy-equivalent requests (temperature 0 is set per request)."""
+    if threads < 1 or gpu_layers < 0:
+        raise ValueError("threads >= 1 and gpu_layers >= 0")
+    return [binary, "-m", gguf, "--host", "127.0.0.1", "--port", str(LLAMA_PORT), "-t", str(threads),
+            "-ngl", str(gpu_layers), "-c", str(MAX_MODEL_LEN), "--jinja", "--seed", "0"]  # fmt: skip
+
+
+def pin_cpus(command: Sequence[str], available: Sequence[int], n: int = D_LATENCY_THREADS) -> list[str]:
+    """`taskset` to the first n CPUs this process may use; refuses with fewer (D latency is stated on n cores)."""
+    cpus = sorted(set(available))[:n]
+    if len(cpus) < n:
+        raise ValueError(f"arm D latency needs {n} CPUs; only {len(cpus)} available")
+    return ["taskset", "-c", ",".join(str(c) for c in cpus), *command]
+
+
+def convert_command(python: str, source: str, model_dir: str, outfile: str) -> list[str]:
+    """HF -> GGUF (bf16) with convert_hf_to_gguf.py at the pinned commit (it imports the gguf-py next to it)."""
+    return [python, f"{source}/convert_hf_to_gguf.py", model_dir, "--outtype", "bf16", "--outfile", outfile]
+
+
+_OFFLOAD = re.compile(r"offloaded (\d+)/(\d+) layers to GPU")
+
+
+def gpu_offload(server_log: str) -> tuple[int, int] | None:
+    """(layers on the GPU, layers in all) from llama.cpp's load log; None if it never said."""
+    found = _OFFLOAD.findall(server_log)
+    return (int(found[-1][0]), int(found[-1][1])) if found else None
+
+
+def quantize_command(binary: str, gguf_in: str, gguf_out: str, threads: int) -> list[str]:
+    return [binary, gguf_in, gguf_out, GGUF_QUANT, str(threads)]
 
 
 def requests_per_hour(n_requests: int, wall_s: float) -> float:

@@ -360,6 +360,32 @@ find = '''    _down(ctx, session)
 replace = '''    return code'''
 tests = ["tests/test_pod_session.py"]
 
+# --- Arm D's build and latency (amendment 002) ------------------------------------------------------------------
+
+[[mutation]]
+guard = "llama.cpp pins"
+bug = "A release file that does not match its SHA-256 is used anyway"
+file = "scripts/pod_job.py"
+find = "    if n != size or h.hexdigest() != digest:"
+replace = "    if n != size:"
+tests = ["tests/test_pod_job.py"]
+
+[[mutation]]
+guard = "Arm D on the GPU"
+bug = "A CUDA build that left layers on the CPU is reported as the GPU backend"
+file = "scripts/pod_job.py"
+find = "        if not layers or layers[0] != layers[1]:"
+replace = "        if False:"
+tests = ["tests/test_pod_job.py"]
+
+[[mutation]]
+guard = "Arm D latency on 4 cores"
+bug = "Arm D's latency server is not pinned to 4 cores"
+file = "scripts/pod_job.py"
+find = "        cmd = st.pin_cpus(st.llama_server_command(gguf, st.D_LATENCY_THREADS, str(tools.cpu_server)), cpus)"
+replace = "        cmd = st.llama_server_command(gguf, len(cpus), str(tools.cpu_server))"
+tests = ["tests/test_pod_job.py"]
+
 # --- API runs and held-out scoring (scripts/run_arm.py, score_heldout.py, dashboard.py) ----------------------------
 
 [[mutation]]
