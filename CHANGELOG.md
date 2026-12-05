@@ -34,6 +34,11 @@ All notable changes to this project are documented here. The format follows
   its job and deletes itself through RunPod's API with the pod-scoped key RunPod sets inside it (never ours).
   `pod.py selfdelete-test` tests that path in the probe. Five more planted bugs (43 in all).
 
+- Pod setup (owner decision F): probe-3 failed with `CLONE_OR_CHECKOUT_FAILED` because the pinned vLLM image installs
+  no `git`. The wrapper now installs git with apt when it is missing; clone and apt output go to a served
+  `setup.log`. New `scripts/setup_dryrun.py` (not in CI) repeats the setup step on the laptop at $0: the image's
+  build history, clone at the commit, a fresh venv with the image's torch and transformers held, the pod install,
+  the job's imports. It failed on main (no git) and passes on the fix.
 - `pod.py wait` (owner decision F): on every way out except success (failed phase, in-pod deadline, crash loop,
   reachability gate, timeout) it saves the job's logs, masked, then any results archive, then tears down. Saving
   is wrapped, so a failure there never blocks the teardown. Job error lines now include `*_FAILED` markers and
