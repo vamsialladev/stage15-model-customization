@@ -1,0 +1,16 @@
+{
+  "cloud_type_requested": "SECURE",
+  "commit": "88335caff7f4abad07a2dbefbc6e75764c728ab3",
+  "create_started_utc": "2026-12-05T01:15:31+00:00",
+  "ended_utc": "2026-12-05T01:46:40+00:00",
+  "estimated_cost_usd": 0.3583,
+  "gpu": "NVIDIA L4",
+  "image": "vllm/vllm-openai@sha256:20fdb089454afbb324efa4110a2c025ff7b27cc1a086e07aa580b18df8ad1ce1",
+  "in_pod_deadline_utc": "2026-12-05T02:10:31+00:00",
+  "max_hours": 1.0,
+  "pod": null,
+  "price_per_h_listed": 0.69,
+  "session": "probe-1",
+  "task": "probe",
+  "worst_case_usd": 0.69
+}
