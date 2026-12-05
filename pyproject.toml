@@ -31,6 +31,18 @@ ignore = [
 [tool.ruff.lint.isort]
 known-first-party = ["s15", "scripts"]
 
+[tool.mypy]
+# Type check the product code and scripts (owner, 2026-12-05). Libraries without stubs are treated as Any.
+python_version = "3.12"
+files = ["src/s15", "scripts"]
+mypy_path = "src"
+explicit_package_bases = true
+ignore_missing_imports = true
+warn_unused_ignores = true
+warn_redundant_casts = true
+check_untyped_defs = true
+exclude = ["src/s15/vendor/stage12_safety_rules\\.py"]
+
 [tool.pytest.ini_options]
 testpaths = ["tests"]
 pythonpath = ["src", "."]

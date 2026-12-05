@@ -333,6 +333,33 @@ find = '''    if args.watchdog:  # before the create: a create that hangs is sti
 replace = '''    try:'''
 tests = ["tests/test_pod_session.py"]
 
+# --- Reaching the pod (ADR 0017) ---------------------------------------------------------------------------------
+
+[[mutation]]
+guard = "Honest client"
+bug = "The pod client presents itself as a browser"
+file = "src/s15/pod/http.py"
+find = '''USER_AGENT = f"stage15-model-customization/{__version__}"'''
+replace = '''USER_AGENT = "Mozilla/5.0 (Windows NT 10.0; Win64; x64)"'''
+tests = ["tests/test_pod_session.py"]
+
+[[mutation]]
+guard = "Reachability gate"
+bug = "A pod that never answers through the proxy keeps billing past 5 minutes from boot"
+file = "scripts/pod.py"
+find = "            if booted is not None and ctx.now() - booted > timedelta(seconds=REACH_AFTER_BOOT_S):"
+replace = "            if False:"
+tests = ["tests/test_pod_session.py"]
+
+[[mutation]]
+guard = "Reachability gate"
+bug = "The gate reports an unreachable pod but does not tear it down"
+file = "scripts/pod.py"
+find = '''    _down(ctx, session)
+    return code'''
+replace = '''    return code'''
+tests = ["tests/test_pod_session.py"]
+
 # --- API runs and held-out scoring (scripts/run_arm.py, score_heldout.py, dashboard.py) ----------------------------
 
 [[mutation]]
