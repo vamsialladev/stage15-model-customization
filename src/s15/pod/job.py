@@ -37,21 +37,33 @@ from s15.pod.steps import check_args
 REPO_URL = "https://github.com/vamsialladev/stage15-model-customization.git"
 POD_DIR = "/s15"
 TASKS = ("probe", "m4", "m5")
-FILES = ("status", "info.txt", "setup.log", "pip.log", "job.log", "results.tgz", "selfdelete.log")
+FILES = ("status", "info.txt", "setup.log", "pip.log", "job.log", "results.tgz", "selfdelete.log", "summary.json")
+# In-pod deadline (ADR 0018, owner decision G): at T-8 min the server stops the job, finalises out/summary.json, packs
+# results.tgz and waits up to 5 min for the laptop to fetch it; then the pod deletes itself. The watchdog stays.
+STOP_BEFORE_S = 480
+FETCH_WAIT_S = 300
 PHASES = ("info", "setup", "job", "pack", "done", "failed", "deadline")
 # RunPod's terminate call (docs.runpod.io/api-reference-v2/pods/terminate-a-pod), then the older REST address
 SELF_DELETE_URLS = ("https://api.runpod.io/v2/pods/{}", "https://rest.runpod.io/v1/pods/{}")
 
 # Served on port 8000 inside the pod. Standard library only; the token is compared in constant time.
-SERVER = r"""
-import hmac, os, http.server, pathlib, re, subprocess, threading, time, urllib.error, urllib.request
+SERVER = (
+    r"""
+import hmac, json, os, http.server, pathlib, re, subprocess, threading, time, urllib.error, urllib.request
 TOKEN = ("Bearer " + os.environ["S15_POD_TOKEN"]).encode()
 ROOT = pathlib.Path(os.environ.get("S15_SERVE_DIR", "/s15/serve"))
 INBOX = pathlib.Path(os.environ.get("S15_IN_DIR", "/s15/in"))
-FILES = {"/status", "/info.txt", "/setup.log", "/pip.log", "/job.log", "/results.tgz", "/selfdelete.log"}
+OUT = pathlib.Path(os.environ.get("S15_OUT_DIR", "/s15/out"))
+STOP_MARK = pathlib.Path(os.environ.get("S15_STOP_MARK", "/s15/stopped"))
+FILES = {"/status", "/info.txt", "/setup.log", "/pip.log", "/job.log", "/results.tgz", "/selfdelete.log",
+         "/summary.json"}
 NAME = re.compile(r"/in/([a-z0-9][a-z0-9_.-]{0,80})")
 MAX_UPLOAD = 400_000_000
 URLS = __URLS__
+STOP_BEFORE = __STOP_BEFORE__
+FETCH_WAIT = __FETCH_WAIT__
+STOPPING = threading.Event()
+FETCHED = threading.Event()
 OPEN = urllib.request.urlopen
 RUN = subprocess.run
 def note(line):
@@ -81,14 +93,33 @@ def self_delete(reason):
         if code in ("200", "202", "204"):
             return True
     return False
+def stop_job(reason):
+    STOPPING.set()
+    STOP_MARK.touch()  # from here the wrapper leaves the status and the archive to this server
+    note(reason)
+    (ROOT / "status").write_text("phase deadline; " + reason + "\n")
+    for pattern in ("scripts/pod_job.py", "vllm.entrypoints", "llama-server"):
+        RUN(["pkill", "-TERM", "-f", pattern], check=False)
+    summary = OUT / "summary.json"
+    try:
+        data = json.loads(summary.read_text()) if summary.exists() else {"note": "the job wrote no summary"}
+    except ValueError:
+        data = {"note": "the job's summary could not be read"}
+    data["stopped"] = {"reason": reason, "at_utc": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())}
+    OUT.mkdir(parents=True, exist_ok=True)
+    summary.write_text(json.dumps(data, indent=2, sort_keys=True) + "\n")
+    RUN(["tar", "-C", str(OUT), "-czf", str(ROOT / "results.tgz"), "."], check=False)
+    note("job stopped; final summary and results.tgz ready; waiting up to " + str(FETCH_WAIT) + " s for the fetch")
 def start_deadline():
     deadline = float(os.environ.get("S15_DEADLINE_EPOCH", "0"))
     if deadline <= 0:
         note("no deadline set")
         return None
     def run():
-        time.sleep(max(0.0, deadline - time.time()))
-        self_delete("in-pod deadline reached")
+        time.sleep(max(0.0, deadline - STOP_BEFORE - time.time()))
+        stop_job("in-pod deadline: job stopped " + str(STOP_BEFORE // 60) + " min before it")
+        fetched = FETCHED.wait(timeout=FETCH_WAIT)
+        self_delete("results fetched after the stop" if fetched else "in-pod deadline reached, results not fetched")
     t = threading.Thread(target=run, daemon=True); t.start(); return t
 class Handler(http.server.BaseHTTPRequestHandler):
     def _authorised(self):
@@ -128,7 +159,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
         name = self.path.split("?")[0]
         if name not in FILES:
             self.send_response(404); self.end_headers(); return
-        path = ROOT / name.lstrip("/")
+        path = (OUT if name == "/summary.json" else ROOT) / name.lstrip("/")  # the summary is live, in out/
         data = path.read_bytes() if path.exists() else b""
         if name.endswith(".log"):
             data = data[-2_000_000:]
@@ -138,6 +169,8 @@ class Handler(http.server.BaseHTTPRequestHandler):
         self.send_header("Content-Length", str(len(data)))
         self.end_headers()
         self.wfile.write(data)
+        if name == "/results.tgz" and STOPPING.is_set() and data:
+            FETCHED.set()  # the laptop has the results: the pod need not wait for the rest of its grace time
     def log_message(self, *args):
         pass
 def main():
@@ -146,6 +179,9 @@ def main():
     http.server.ThreadingHTTPServer(("0.0.0.0", port), Handler).serve_forever()
 main()
 """.replace("__URLS__", repr(SELF_DELETE_URLS))
+    .replace("__STOP_BEFORE__", str(STOP_BEFORE_S))
+    .replace("__FETCH_WAIT__", str(FETCH_WAIT_S))
+)
 
 
 # The pinned vLLM image installs no git (probe-3; verification row 54). It runs as root, so apt can add it.
@@ -166,7 +202,7 @@ def script(commit: str, task: str, args: Sequence[str] = ()) -> str:
     d = POD_DIR
     return f"""set -u
 D={d}; S=$D/serve; mkdir -p $S $D/out $D/work
-st() {{ echo "phase $1; $(date -u +%FT%TZ)" > $S/status; }}
+st() {{ [ -e $D/stopped ] || echo "phase $1; $(date -u +%FT%TZ)" > $S/status; }}  # after a stop the server owns it
 st info
 {{
   echo "== $(date -u +%FT%TZ)"
@@ -200,7 +236,7 @@ torch.cuda.is_available()); print(torch.cuda.get_device_name(0)); print('free,to
     code=98; echo "CLONE_OR_CHECKOUT_FAILED" > $S/job.log
   fi
   st pack
-  tar -C $D/out -czf $S/results.tgz . 2>> $S/job.log
+  [ -e $D/stopped ] || tar -C $D/out -czf $S/results.tgz . 2>> $S/job.log
   if [ "$code" -eq 0 ]; then st done; else st "failed $code"; fi
 ) &
 exec python3 -c "import base64, os; exec(base64.b64decode(os.environ['S15_POD_SRV']))"

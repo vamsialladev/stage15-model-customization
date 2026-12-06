@@ -164,6 +164,39 @@ def test_ensure_git_runs_apt_only_when_git_is_missing(tmp_path: Path) -> None:
     assert "apt-get" not in (serve / "setup.log").read_text()
 
 
+def stop_guarded_lines(s: str) -> list[str]:
+    return [line for line in s.splitlines() if line.lstrip().startswith(("st() ", "[ -e $D/stopped ] || tar"))]
+
+
+def test_wrapper_leaves_status_and_archive_to_the_server_after_a_stop() -> None:
+    """Owner decision G (b): once the server stopped the job, the dying job must not overwrite its summary archive
+    or say "failed" over the server's "deadline"."""
+    s = job.script(COMMIT, "probe")
+    lines = stop_guarded_lines(s)
+    assert len(lines) == 2 and all("[ -e $D/stopped ] ||" in line for line in lines)
+    assert f'"{job.POD_DIR}/stopped"' in job.SERVER and f'"{job.POD_DIR}/out"' in job.SERVER  # same places
+
+
+def test_wrapper_stop_guard_in_bash(tmp_path: Path) -> None:
+    bash = shutil.which("bash")
+    if not bash or sys.platform == "win32":
+        pytest.skip("runs in CI (ubuntu)")
+    (tmp_path / "serve").mkdir()
+    (tmp_path / "out").mkdir()
+    (tmp_path / "out" / "x.json").write_text("{}")
+    head = f"D={tmp_path}; S=$D/serve; code=1\n" + "\n".join(stop_guarded_lines(job.script(COMMIT, "probe")))
+    run = [bash, "-c", head + "\nst 'failed 1'\n"]
+    subprocess.run(run, check=True, capture_output=True)
+    assert (tmp_path / "serve" / "status").read_text().startswith("phase failed 1")  # no stop: the wrapper says it
+    assert (tmp_path / "serve" / "results.tgz").exists()
+    (tmp_path / "serve" / "status").write_text("phase deadline; stopped by the server\n")
+    (tmp_path / "serve" / "results.tgz").write_bytes(b"server's archive")
+    (tmp_path / "stopped").touch()
+    subprocess.run(run, check=True, capture_output=True)
+    assert (tmp_path / "serve" / "status").read_text().startswith("phase deadline")
+    assert (tmp_path / "serve" / "results.tgz").read_bytes() == b"server's archive"
+
+
 def test_pod_env_has_no_key_and_decodes() -> None:
     env = job.pod_env(COMMIT, "probe", TOKEN, DEADLINE)
     assert set(env) == {"S15_POD_SH", "S15_POD_SRV", "S15_POD_TOKEN", "S15_DEADLINE_EPOCH"}
@@ -296,18 +329,77 @@ def test_self_delete_without_a_pod_key_says_so(tmp_path: Path, monkeypatch: pyte
     assert (tmp_path / "serve" / "selfdelete.log").read_text(encoding="utf-8").count("-> 403") == 2
 
 
-def test_in_pod_deadline_fires_the_delete(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    import time
-
-    ns = server_handler(tmp_path, monkeypatch).ns
+def deadline_server(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, summary: str | None):
+    """A server whose deadline has already passed, with the job's live summary (or none) in out/."""
+    monkeypatch.setenv("S15_OUT_DIR", str(tmp_path / "out"))
+    monkeypatch.setenv("S15_STOP_MARK", str(tmp_path / "stopped"))
+    (tmp_path / "out").mkdir()
+    if summary is not None:
+        (tmp_path / "out" / "summary.json").write_text(summary, encoding="utf-8")
+    request = server_handler(tmp_path, monkeypatch)
+    ns = request.ns
+    ran: list[list[str]] = []
+    ns["RUN"] = lambda argv, check: ran.append(argv)
     fired: list[str] = []
     ns["self_delete"] = fired.append
-    monkeypatch.setenv("S15_DEADLINE_EPOCH", str(time.time() - 1))  # already past
+    return request, ns, ran, fired
+
+
+def test_in_pod_deadline_stops_the_job_saves_the_summary_then_deletes(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Owner decision G (b): at T-8 min stop the job, finalise the summary, pack, wait for the fetch, then delete."""
+    import time
+
+    assert job.STOP_BEFORE_S == 480 and job.FETCH_WAIT_S == 300  # the declared times
+    _, ns, ran, fired = deadline_server(tmp_path, monkeypatch, '{"task": "probe", "steps": {"data": 1.5}}')
+    assert ns["STOP_BEFORE"] == 480 and ns["FETCH_WAIT"] == 300
+    ns["FETCH_WAIT"] = 0.2  # nobody fetches in this test
+    monkeypatch.setenv("S15_DEADLINE_EPOCH", str(time.time() + 480 - 1))  # T-8 min has just passed
     thread = ns["start_deadline"]()
     thread.join(timeout=5)
-    assert fired == ["in-pod deadline reached"]
+    assert fired == ["in-pod deadline reached, results not fetched"]
+    assert (tmp_path / "stopped").exists()  # the wrapper now leaves status and archive alone
+    final = json.loads((tmp_path / "out" / "summary.json").read_text(encoding="utf-8"))
+    assert final["task"] == "probe" and final["steps"] == {"data": 1.5}  # the job's own numbers are kept
+    assert final["stopped"]["reason"].startswith("in-pod deadline: job stopped 8 min before")
+    assert any(a[:2] == ["pkill", "-TERM"] and "scripts/pod_job.py" in a for a in ran)
+    pack = [a for a in ran if a[0] == "tar"]
+    assert pack == [["tar", "-C", str(tmp_path / "out"), "-czf", str(tmp_path / "serve" / "results.tgz"), "."]]
+    assert ran.index(pack[0]) > max(i for i, a in enumerate(ran) if a[0] == "pkill")  # packed after the stop
+    assert (tmp_path / "serve" / "status").read_text(encoding="utf-8").startswith("phase deadline")
+    assert "waiting up to" in (tmp_path / "serve" / "selfdelete.log").read_text(encoding="utf-8")
     monkeypatch.setenv("S15_DEADLINE_EPOCH", "0")
     assert ns["start_deadline"]() is None
+
+
+def test_in_pod_deadline_deletes_early_once_the_results_are_fetched(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import time
+
+    request, ns, _, fired = deadline_server(tmp_path, monkeypatch, None)  # the job never wrote a summary
+    ns["RUN"] = lambda argv, check: (
+        (tmp_path / "serve" / "results.tgz").write_bytes(b"tgz") if argv[0] == "tar" else None
+    )
+    auth = f"Authorization: Bearer {TOKEN}\r\n"
+    assert b" 200 " in request(f"GET /results.tgz HTTP/1.1\r\n{auth}\r\n".encode())  # empty: nothing packed yet
+    assert not ns["FETCHED"].is_set()  # a fetch before the stop does not count
+    ns["FETCH_WAIT"] = 30  # long: only the fetch can end the wait inside this test's time
+    monkeypatch.setenv("S15_DEADLINE_EPOCH", str(time.time() + 480 - 1))
+    started = time.monotonic()
+    thread = ns["start_deadline"]()
+    for _ in range(100):
+        if ns["STOPPING"].is_set() and (tmp_path / "serve" / "results.tgz").exists():
+            break
+        time.sleep(0.02)
+    assert b"tgz" in request(f"GET /results.tgz HTTP/1.1\r\n{auth}\r\n".encode())
+    thread.join(timeout=5)
+    assert fired == ["results fetched after the stop"] and time.monotonic() - started < 10
+    final = json.loads((tmp_path / "out" / "summary.json").read_text(encoding="utf-8"))
+    assert final["note"] == "the job wrote no summary" and "stopped" in final
+    live = request(f"GET /summary.json HTTP/1.1\r\n{auth}\r\n".encode())
+    assert b" 200 " in live and b'"stopped"' in live  # served from out/, live
 
 
 def test_selfdelete_trigger_needs_the_token(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -358,6 +450,12 @@ def test_m4_runs_the_baseline_before_any_training() -> None:
     first_train = names.index(("train", "C13"))
     assert names.index(("eval", "B0")) < first_train and names.index(("eval", "B5")) < first_train
     assert names[0] == ("data", "")
+
+
+def test_probe_is_a_measurement_not_the_job() -> None:
+    """Owner decision G (c): the data step, then one timed slice of the registered LoRA config; nothing else."""
+    assert [(s.name, s.arm) for s in steps.plan("probe")] == [("data", ""), ("train_slice", "C13")]
+    assert (steps.SLICE_STEPS, steps.SLICE_SECONDS, steps.SLICE_DEV_ROWS) == (50, 600, 160)  # declared before 3c
 
 
 def test_heldout_only_in_m5() -> None:

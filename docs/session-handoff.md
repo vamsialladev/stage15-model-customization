@@ -1,12 +1,11 @@
 # Session handoff
 
-> Stage 15 of a simulated hotel-group engagement. Updated 2026-12-05.
+> Stage 15 of a simulated hotel-group engagement. Updated 2026-12-06.
 
 ## Decisions waiting for the owner (with my recommended answer)
 
 | # | Decision | Recommended answer | Why it is yours |
 |---|---|---|---|
-| G | **Probe-3b reached the pod and passed setup, but its job did not finish within the hour, and no logs came back.** The pod deleted itself at the in-pod deadline (as designed); `wait` saves logs only when it exits and did not handle a pod that was already gone. About 7 of the 55 billed minutes were the boot (image pull) | (1) A $0 fix: `wait` saves the masked logs every 5 minutes while the job runs, and treats "pod not found" as gone (save nothing more, then `down` and proof) instead of stopping with an error; tests; merged on green. (2) Reorder the probe so training (the memory and speed you asked for) runs right after the data step, and log each step's time to `job.log` as it ends. (3) Then probe-3c on the same terms (one L4, ≤ 1 h, ≤ $0.69). Even if it runs out of time again, the saved `job.log` shows the training numbers and which step was slow | Spend, and your "stop and ask if any check fails" rule |
 | 1 | **Reading of the decision rule** "C beats A or B by X": I read it as *beats B (the same model untuned) by 5 points AND is within 2 points of A AND cheaper AND no safety regression* (ADR 0006) | Keep this reading. Beating only the weakest arm would justify leaving an API that is better; beating the API by 5 points near the ceiling would be unmeetable | It defines the stage's answer |
 | 2 | **No safety training data** (ADR 0005): safety training would need synthetic examples, which your rules allow only for personal information. Safety is tested on Stage 12's set with a never-trained prompt, and Stage 12's rules sit in front of anything public | Keep. The likely finding (tuning lowers model-alone safety) is itself the lesson | Safety design and the data rule |
 | 3 | **Base model** Qwen3-4B-Instruct-2507 (Apache-2.0), ADR 0001. Alternative: Phi-4-mini (MIT) | Keep Qwen3-4B | Shapes everything after |
@@ -25,13 +24,15 @@ the job failed at its clone step: the pinned image has no `git` (the logs were s
 corrected in verification row 53). Torn down, 0 pods, 0 volumes, $0.0110. Decision F done: the wait fix (PR #14),
 git installed in the pod and a setup dry run (PR #15: fails on the old main, passes on the fix). Probe-3b: reached and
 set up, but the job was unfinished at the in-pod deadline and the pod deleted itself; no logs came back; 0 pods,
-0 volumes, $0.6408. Waiting on decision G. M4 training waits for the owner.
+0 volumes, $0.6408. Decision G approved 2026-12-06: the pod-side stop, the probe slice and logs while waiting
+(ADR 0018), then probe-3c. M4 training waits for the owner.
 Spend: **GPU $1.6482 of $20, API $0.1335 of $2**.
 
 ## Done
 
 | Date | What |
 |---|---|
+| 2026-12-06 | Owner (decision G, approved 2026-12-06): $0 fixes in one PR (ADR 0018): `wait` saves masked logs every 5 minutes and treats "pod not found" as gone, then `down` and the teardown proof; the pod stops its job at the in-pod deadline minus 8 minutes, finalises `summary.json`, packs the results and waits up to 5 minutes for the fetch before deleting itself; the probe is a measurement (data step, then 50 steps or 10 minutes of the registered LoRA config, each step logged). Then probe-3c (one L4, ≤ 1 h, ≤ $0.69) and an M4 estimate from the slice with a 30% margin. M4 still not approved |
 | 2026-12-05 | Owner (decision F, approved 2026-12-05): `pod.py wait` saves the job's masked logs and any results before every teardown, and tears down on every way out except success, even if saving fails; a $0 setup dry run (`scripts/setup_dryrun.py`); then probe-3b (one L4, ≤ 1 h, ≤ $0.69). M4 still not approved |
 | 2026-12-05 | Owner (decisions D, E and 6, approved 2026-12-05): PR #11 pod client `httpx` with the User-Agent `stage15-model-customization/<version>` and a reachability gate (torn down if no answer within 5 minutes of boot), mypy in CI ("Types", now required), ADR 0017 (merged `3df9636`). Amendment 002 pins llama.cpp `b13006` and moves arm D's latency to the pod's CPU on 4 pinned cores. Probe-3 approved (one L4, ≤ 1 h, ≤ $0.69); M4 training **not** approved |
 | 2026-12-05 | Owner (decisions A–C): token replaced by the owner; RunPod checked by the owner (no pods, $0.000/hr, Auto-Pay off, MFA on); the old-token temp file deleted (verification row 37); exact gitleaks fingerprints added and M3 results committed (PR #9); probe-2 run (rows 39–42) |
