@@ -278,9 +278,99 @@ tests = ["tests/test_pod_parts.py", "tests/test_pod_session.py"]
 guard = "In-pod deadline"
 bug = "The deadline passes and nothing is deleted"
 file = "src/s15/pod/job.py"
-find = '''        self_delete("in-pod deadline reached")'''
+find = '''        self_delete("results fetched after the stop" if fetched else "in-pod deadline reached, results not fetched")'''
 replace = "        pass"
 tests = ["tests/test_pod_parts.py"]
+
+# --- Pod-side stop, probe slice, logs while waiting (ADR 0018, owner decision G) ---------------------------------
+
+[[mutation]]
+guard = "Pod-side stop"
+bug = "At the deadline the pod deletes itself without packing the final summary"
+file = "src/s15/pod/job.py"
+find = '''    RUN(["tar", "-C", str(OUT), "-czf", str(ROOT / "results.tgz"), "."], check=False)'''
+replace = "    pass"
+tests = ["tests/test_pod_parts.py"]
+
+[[mutation]]
+guard = "Pod-side stop"
+bug = "The final summary loses the job's own numbers"
+file = "src/s15/pod/job.py"
+find = '''        data = json.loads(summary.read_text()) if summary.exists() else {"note": "the job wrote no summary"}'''
+replace = '''        data = {"note": "the job wrote no summary"}'''
+tests = ["tests/test_pod_parts.py"]
+
+[[mutation]]
+guard = "Pod-side stop"
+bug = "The pod waits out the whole grace time even after the laptop fetched the results"
+file = "src/s15/pod/job.py"
+find = "            FETCHED.set()  # the laptop has the results: the pod need not wait for the rest of its grace time"
+replace = "            pass"
+tests = ["tests/test_pod_parts.py"]
+
+[[mutation]]
+guard = "Pod-side stop"
+bug = "The pod stops the job at the deadline itself, leaving no time to fetch"
+file = "src/s15/pod/job.py"
+find = "STOP_BEFORE_S = 480"
+replace = "STOP_BEFORE_S = 0"
+tests = ["tests/test_pod_parts.py"]
+
+[[mutation]]
+guard = "Pod-side stop"
+bug = "The dying job overwrites the server's deadline status and archive"
+file = "src/s15/pod/job.py"
+find = "  [ -e $D/stopped ] || tar -C $D/out -czf $S/results.tgz . 2>> $S/job.log"
+replace = "  tar -C $D/out -czf $S/results.tgz . 2>> $S/job.log"
+tests = ["tests/test_pod_parts.py"]
+
+[[mutation]]
+guard = "Probe slice"
+bug = "The probe slice runs on past its declared number of steps"
+file = "src/s15/train/config.py"
+find = "    if steps_done >= max_steps:"
+replace = "    if steps_done >= max_steps * 100:"
+tests = ["tests/test_train_config.py"]
+
+[[mutation]]
+guard = "Probe slice"
+bug = "The probe slice ignores its time limit"
+file = "src/s15/train/config.py"
+find = "    if elapsed_s >= max_seconds:"
+replace = "    if False:"
+tests = ["tests/test_train_config.py"]
+
+[[mutation]]
+guard = "Probe slice"
+bug = "The probe runs more than the data step and one slice"
+file = "src/s15/pod/steps.py"
+find = '''        return [Step("data"), Step("train_slice", f"C{SEEDS[0]}")]'''
+replace = '''        return [Step("data"), Step("train_slice", f"C{SEEDS[0]}"), Step("train", f"C{SEEDS[0]}")]'''
+tests = ["tests/test_pod_parts.py"]
+
+[[mutation]]
+guard = "Logs while waiting"
+bug = "wait saves no logs until the job ends"
+file = "scripts/pod.py"
+find = "            _save_logs(ctx, args.session, record, quiet=True)"
+replace = "            pass"
+tests = ["tests/test_pod_session.py"]
+
+[[mutation]]
+guard = "Logs while waiting"
+bug = "A pod that is gone crashes wait with no teardown proof (probe-3b)"
+file = "scripts/pod.py"
+find = "            if not _pod_gone(exc):\n                raise\n            # probe-3b"
+replace = "            if True:\n                raise\n            # probe-3b"
+tests = ["tests/test_pod_session.py"]
+
+[[mutation]]
+guard = "Logs while waiting"
+bug = "Any refusal while waiting is taken for a gone pod"
+file = "scripts/pod.py"
+find = '''    return "not found" in str(exc).lower()'''
+replace = "    return True"
+tests = ["tests/test_pod_session.py"]
 
 [[mutation]]
 guard = "In-pod deadline"

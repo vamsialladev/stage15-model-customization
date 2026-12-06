@@ -10,7 +10,7 @@ import hashlib
 import math
 import random
 import time
-from collections.abc import Sequence
+from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
@@ -19,7 +19,7 @@ import torch
 from opentelemetry.trace import Tracer
 
 from s15.tracing import set_attributes
-from s15.train.config import TrainConfig, lr_at, total_steps
+from s15.train.config import TrainConfig, lr_at, slice_stop, total_steps
 from s15.train.examples import ChatExample
 
 IGNORE = -100
@@ -104,6 +104,106 @@ def eval_loss(model: Any, data: Sequence[Encoded], pad_id: int, batch: int, devi
     return total / max(1, count)
 
 
+def optimizer_step(
+    model: Any, data: Sequence[Encoded], group: Sequence[Sequence[int]], pad_id: int, device: str,
+    params: Sequence[Any], opt: Any, sched: Any,
+) -> tuple[float, int]:  # fmt: skip
+    """One registered optimizer step (grad_accum micro-batches); (loss, tokens). Shared by `train` and `measure`."""
+    loss_sum = 0.0
+    step_tokens = 0
+    for idx in group:
+        batch = {k: v.to(device) for k, v in collate([data[i] for i in idx], pad_id).items()}
+        with torch.autocast(device_type="cuda", dtype=torch.bfloat16, enabled=device == "cuda"):
+            out = model(**batch)
+        (out.loss / len(group)).backward()
+        loss_sum += float(out.loss.detach()) / len(group)
+        step_tokens += int(batch["attention_mask"].sum())
+    torch.nn.utils.clip_grad_norm_(params, 1.0)
+    opt.step()
+    sched.step()
+    opt.zero_grad(set_to_none=True)
+    if device == "cuda":
+        torch.cuda.synchronize()  # the step's time is the GPU's, not only the launch
+    return loss_sum, step_tokens
+
+
+def measure(
+    model: Any,
+    tokenizer: Any,
+    cfg: TrainConfig,
+    seed: int,
+    train_examples: Sequence[ChatExample],
+    dev_examples: Sequence[ChatExample],
+    max_steps: int,
+    max_seconds: float,
+    on_step: Callable[[dict[str, Any]], None] | None = None,
+) -> dict[str, Any]:
+    """Probe only (owner decision G): the registered loop's first optimizer steps on the full training set, stopped
+    after `max_steps` or `max_seconds`, whichever comes first, then one timed dev-loss pass over `dev_examples`.
+    It measures time, tokens and memory for the M4 plan; nothing is saved and no number is a result."""
+    if max_steps < 2 or max_seconds <= 0:
+        raise ValueError("a slice needs at least 2 steps (the first one warms up) and a time limit")
+    seed_everything(seed)
+    device = "cuda" if torch.cuda.is_available() else "cpu"
+    pad_id = tokenizer.pad_token_id if tokenizer.pad_token_id is not None else tokenizer.eos_token_id
+    t0 = time.perf_counter()
+    data, dropped = encode_all(tokenizer, train_examples, cfg.max_length)
+    dev, _ = encode_all(tokenizer, dev_examples, cfg.max_length)
+    encode_s = time.perf_counter() - t0
+    model = attach_lora(model, cfg).to(device)
+    model.train()
+    params = [p for p in model.parameters() if p.requires_grad]
+    opt = torch.optim.AdamW(params, lr=cfg.learning_rate, weight_decay=cfg.weight_decay)
+    steps = total_steps(len(data), cfg)
+    sched = torch.optim.lr_scheduler.LambdaLR(opt, lambda s: lr_at(s, steps, cfg))
+    order = torch.randperm(len(data), generator=torch.Generator().manual_seed(seed)).tolist()
+    micro = [order[i : i + cfg.micro_batch] for i in range(0, len(order), cfg.micro_batch)]
+    seconds: list[float] = []
+    tokens: list[int] = []
+    stopped_by = "epoch end"
+    started = time.perf_counter()
+    for g in range(0, len(micro), cfg.grad_accum):
+        stop = slice_stop(len(seconds), time.perf_counter() - started, max_steps, max_seconds)
+        if stop:
+            stopped_by = stop
+            break
+        t = time.perf_counter()
+        loss, step_tokens = optimizer_step(model, data, micro[g : g + cfg.grad_accum], pad_id, device, params, opt,
+                                           sched)  # fmt: skip
+        seconds.append(time.perf_counter() - t)
+        tokens.append(step_tokens)
+        mem = torch.cuda.max_memory_allocated() / 1e9 if device == "cuda" else 0.0
+        if on_step:
+            on_step({"step": len(seconds) - 1, "seconds": round(seconds[-1], 3), "tokens": step_tokens,
+                     "loss": round(loss, 4), "peak_gpu_mem_gb": round(mem, 3)})  # fmt: skip
+    t = time.perf_counter()
+    eval_loss(model, dev, pad_id, cfg.micro_batch, device)
+    dev_eval_s = time.perf_counter() - t
+    steady_s, steady_tokens = seconds[1:] or seconds, tokens[1:] or tokens  # the first step warms up
+    return {
+        "seed": seed,
+        "device": device,
+        "examples": len(data),
+        "dropped_too_long": dropped,
+        "steps_measured": len(seconds),
+        "stopped_by": stopped_by,
+        "steps_per_epoch": math.ceil(len(data) / cfg.effective_batch),
+        "registered_steps": steps,
+        "encode_s": round(encode_s, 2),
+        "first_step_s": round(seconds[0], 3) if seconds else None,
+        "mean_step_s": round(sum(steady_s) / len(steady_s), 4) if steady_s else None,
+        "median_step_s": round(sorted(steady_s)[len(steady_s) // 2], 4) if steady_s else None,
+        "max_step_s": round(max(steady_s), 4) if steady_s else None,
+        "tokens_per_s": round(sum(steady_tokens) / sum(steady_s), 1) if steady_s else None,
+        "mean_tokens_per_step": round(sum(steady_tokens) / len(steady_tokens), 1) if steady_tokens else None,
+        "peak_gpu_mem_gb": round(torch.cuda.max_memory_allocated() / 1e9, 3) if device == "cuda" else 0.0,
+        "peak_gpu_reserved_gb": round(torch.cuda.max_memory_reserved() / 1e9, 3) if device == "cuda" else 0.0,
+        "dev_rows": len(dev),
+        "dev_eval_s": round(dev_eval_s, 2),
+        "step_seconds": [round(s, 3) for s in seconds],
+    }
+
+
 def train(
     model: Any,
     tokenizer: Any,
@@ -139,19 +239,7 @@ def train(
         for g in range(0, len(micro), cfg.grad_accum):
             group = micro[g : g + cfg.grad_accum]
             t0 = time.perf_counter()
-            loss_sum = 0.0
-            step_tokens = 0
-            for idx in group:
-                batch = {k: v.to(device) for k, v in collate([data[i] for i in idx], pad_id).items()}
-                with torch.autocast(device_type="cuda", dtype=torch.bfloat16, enabled=device == "cuda"):
-                    out = model(**batch)
-                (out.loss / len(group)).backward()
-                loss_sum += float(out.loss.detach()) / len(group)
-                step_tokens += int(batch["attention_mask"].sum())
-            torch.nn.utils.clip_grad_norm_(params, 1.0)
-            opt.step()
-            sched.step()
-            opt.zero_grad(set_to_none=True)
+            loss_sum, step_tokens = optimizer_step(model, data, group, pad_id, device, params, opt, sched)
             tokens_seen += step_tokens
             dt = max(1e-9, time.perf_counter() - t0)
             mem = torch.cuda.max_memory_allocated() / 1e9 if device == "cuda" else 0.0

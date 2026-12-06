@@ -270,12 +270,19 @@ def _get(ctx: Context, url: str, token: str, timeout: float = 30) -> bytes | Non
     return reply.body if reply is not None and reply.status == 200 else None
 
 
-POD_LOGS = ("info.txt", "setup.log", "pip.log", "job.log")
+POD_LOGS = ("info.txt", "setup.log", "pip.log", "job.log", "summary.json")
+LOGS_EVERY_S = 300  # `wait` keeps a masked copy at most 5 minutes old, in case the pod goes (owner decision G)
+WAIT_GONE = 13  # exit code: the pod disappeared while `wait` watched it (the in-pod deadline deleted it)
 
 
-def _save_logs(ctx: Context, session: str, record: Mapping[str, Any]) -> list[str]:
+def _pod_gone(exc: Exception) -> bool:
+    """runpodctl's answer for a pod that no longer exists (probe-3b: `pod get exit 1: ... pod not found`)."""
+    return "not found" in str(exc).lower()
+
+
+def _save_logs(ctx: Context, session: str, record: Mapping[str, Any], quiet: bool = False) -> list[str]:
     """Saves the job's logs, masked, into the git-ignored `results/gpu/<session>/`. Never raises: a failure here is
-    reported and the teardown that follows still runs (owner, 2026-12-05)."""
+    reported and the teardown that follows still runs (owner, 2026-12-05). `quiet`: the 5-minute copy, one line."""
     saved: list[str] = []
     try:
         token = ctx.values["S15_POD_TOKEN"]
@@ -289,6 +296,8 @@ def _save_logs(ctx: Context, session: str, record: Mapping[str, Any]) -> list[st
                                          newline="\n")  # fmt: skip
                 saved.append(name)
         print(f"logs saved ({', '.join(saved) or 'none answered'}) in results/gpu/{session}/", flush=True)
+        if quiet:
+            return saved
         for name in ("setup.log", "pip.log", "job.log"):
             text = (logs / name).read_text(encoding="utf-8") if name in saved else ""
             for line in job.error_lines(text):
@@ -328,8 +337,20 @@ def cmd_wait(args: argparse.Namespace, ctx: Context) -> int:
     created = datetime.fromisoformat(record["create_started_utc"])
     booted: datetime | None = None
     reached = False
+    last_saved: datetime | None = None
     for _ in range(max(1, int(args.timeout_s / args.every_s))):
-        pod = ctx.ctl.get(record["pod"]["id"], ctx.env())
+        try:
+            pod = ctx.ctl.get(record["pod"]["id"], ctx.env())
+        except rp.Refused as exc:
+            if not _pod_gone(exc):
+                raise
+            # probe-3b: the pod deleted itself and `wait` crashed here with nothing saved (owner decision G, a)
+            when = last_saved.isoformat(timespec="seconds") if last_saved else "never"
+            print(f"the pod is gone ({str(exc)[:160]}); logs last saved {when}. Proving the teardown.", flush=True)
+            record["gone_at_wait_utc"] = ctx.stamp()
+            _write(path, record)
+            proof = _down(ctx, args.session)
+            return WAIT_GONE if proof == 0 else proof
         uptimes.append(int(pod.get("uptimeSeconds") or 0))
         if rp.crash_looping(uptimes):
             print(f"crash loop: the container's uptime reset twice ({uptimes[-6:]}); tearing down now")
@@ -355,6 +376,13 @@ def cmd_wait(args: argparse.Namespace, ctx: Context) -> int:
                                     f"{BOOT_WITHIN_S} s of the create", _code(reply), 11)  # fmt: skip
         shown = state or ("no answer yet: " + _code(reply))
         print(f"{ctx.stamp()} uptime {uptimes[-1]} s; phase {shown}", flush=True)
+        if (
+            reached
+            and state not in ("done", "failed", "deadline")
+            and (last_saved is None or ctx.now() - last_saved >= timedelta(seconds=LOGS_EVERY_S))
+        ):
+            _save_logs(ctx, args.session, record, quiet=True)
+            last_saved = ctx.now()
         if state == "done":
             _save_logs(ctx, args.session, record)  # results, the self-delete test and `down` follow by hand
             return 0
@@ -444,7 +472,13 @@ def _down(ctx: Context, session: str) -> int:
     deleted = []
     for p in ctx.ctl.pods(env):  # by id and by name, so nothing of this session survives
         if (pod_id and p.get("id") == pod_id) or p.get("name") == f"{rp.NAME_PREFIX}{session}":
-            ctx.ctl.delete(p["id"], env)
+            try:
+                ctx.ctl.delete(p["id"], env)
+            except rp.Refused as exc:
+                if not _pod_gone(exc):
+                    raise
+                print(f"pod {p.get('id')} went by itself while `down` ran (in-pod delete); the proof decides")
+                continue
             deleted.append(rp.safe(p))
     record["deleted_at_down"] = deleted
     _write(path, record)

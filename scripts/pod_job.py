@@ -333,7 +333,84 @@ def throughput(arm: str, data: Data, in_flight: int, n: int = 120) -> dict[str, 
 # ---------- training ----------
 
 
-def train_seed(seed: int, data: Data, out: Path, work: Path, limit: int | None = None) -> dict[str, Any]:
+class Summary:
+    """`out/summary.json`, rewritten whole after every step and every slice step: step times, and the slice's step
+    time, tokens per second and peak GPU memory. At the in-pod stop the server serves it and packs it (ADR 0018)."""
+
+    def __init__(self, path: Path, task: str) -> None:
+        self.path = path
+        self.data: dict[str, Any] = {"task": task, "started_utc": time.strftime("%Y-%m-%dT%H:%M:%SZ"),
+                                     "current": None, "steps": [], "slice_steps": [], "slice": None}  # fmt: skip
+        self.save()
+
+    def save(self) -> None:
+        self.data["updated_utc"] = time.strftime("%Y-%m-%dT%H:%M:%SZ")
+        self.path.parent.mkdir(parents=True, exist_ok=True)
+        tmp = self.path.with_suffix(".tmp")
+        tmp.write_text(json.dumps(self.data, indent=2, sort_keys=True) + "\n", encoding="utf-8")
+        tmp.replace(self.path)  # whole file or none: the server may copy it at any moment
+
+    def begin(self, step: str, arm: str) -> None:
+        self.data["current"] = {"step": step, "arm": arm, "started_utc": time.strftime("%Y-%m-%dT%H:%M:%SZ")}
+        self.save()
+
+    def end(self, step: str, arm: str, seconds: float) -> None:
+        self.data["steps"].append({"step": step, "arm": arm, "seconds": seconds})
+        self.data["current"] = None
+        self.save()
+
+    def slice_step(self, rec: dict[str, Any]) -> None:
+        self.data["slice_steps"].append(rec)
+        self.save()
+
+    def slice_result(self, result: dict[str, Any]) -> None:
+        self.data["slice"] = result
+        self.save()
+
+
+def train_slice(seed: int, data: Data, summary: Summary) -> dict[str, Any]:
+    """Probe (owner decision G): the registered LoRA config on the full training set for a declared slice
+    (steps.SLICE_STEPS or SLICE_SECONDS, whichever first), then stop. A measurement for the M4 plan, never a result."""
+    import torch
+    from transformers import AutoModelForCausalLM, AutoTokenizer
+
+    from s15.train.config import load
+    from s15.train.examples import build
+    from s15.train.lora import measure
+
+    cfg = load(LORA_CONFIG)
+    if (cfg.model_id, cfg.revision) != (st.MODEL_ID, st.REVISION):
+        raise RuntimeError("configs/lora.toml names a different model than the registration")
+    t0 = time.perf_counter()
+    texts = data.eval_texts()
+    train_ex = build(data.get("train"), texts)
+    dev_ex = build(data.get("train_dev")[: st.SLICE_DEV_ROWS], texts)
+    build_s = round(time.perf_counter() - t0, 1)
+    t0 = time.perf_counter()
+    tok = AutoTokenizer.from_pretrained(st.MODEL_ID, revision=st.REVISION)
+    model = AutoModelForCausalLM.from_pretrained(st.MODEL_ID, revision=st.REVISION, dtype=torch.bfloat16)
+    load_s = round(time.perf_counter() - t0, 1)
+    log(f"slice: {len(train_ex)} training examples built in {build_s} s; model loaded in {load_s} s")
+
+    def on_step(rec: dict[str, Any]) -> None:
+        summary.slice_step(rec)
+        log(f"slice step {rec['step']}: {rec['seconds']} s, {rec['tokens']} tokens, peak {rec['peak_gpu_mem_gb']} GB")
+
+    result = measure(model, tok, cfg, seed, train_ex, dev_ex, st.SLICE_STEPS, st.SLICE_SECONDS, on_step)
+    result |= {"build_s": build_s, "model_load_s": load_s, "full_dev_rows": len(data.get("train_dev")),
+               "epochs": cfg.epochs, "slice_steps_declared": st.SLICE_STEPS,
+               "slice_seconds_declared": st.SLICE_SECONDS}  # fmt: skip
+    summary.slice_result({k: v for k, v in result.items() if k != "step_seconds"})
+    log(f"slice: {result['steps_measured']} steps (stopped by {result['stopped_by']}), mean {result['mean_step_s']} s, "
+        f"{result['tokens_per_s']} tokens/s, peak {result['peak_gpu_mem_gb']} GB, dev pass {result['dev_eval_s']} s "
+        f"for {result['dev_rows']} rows")  # fmt: skip
+    del model
+    gc.collect()
+    torch.cuda.empty_cache()
+    return result
+
+
+def train_seed(seed: int, data: Data, out: Path, work: Path) -> dict[str, Any]:
     import torch
     from transformers import AutoModelForCausalLM, AutoTokenizer
 
@@ -344,31 +421,26 @@ def train_seed(seed: int, data: Data, out: Path, work: Path, limit: int | None =
     cfg = load(LORA_CONFIG)
     if (cfg.model_id, cfg.revision) != (st.MODEL_ID, st.REVISION):
         raise RuntimeError("configs/lora.toml names a different model than the registration")
-    train_rows, dev_rows = data.get("train"), data.get("train_dev")
-    if limit:  # probe only: a few steps to measure speed and memory; never a reported result
-        train_rows, dev_rows = train_rows[:limit], dev_rows[: max(8, limit // 4)]
-        cfg = dataclasses.replace(cfg, epochs=1)
     texts = data.eval_texts()
-    train_ex, dev_ex = build(train_rows, texts), build(dev_rows, texts)
+    train_ex, dev_ex = build(data.get("train"), texts), build(data.get("train_dev"), texts)
     tok = AutoTokenizer.from_pretrained(st.MODEL_ID, revision=st.REVISION)
     model = AutoModelForCausalLM.from_pretrained(st.MODEL_ID, revision=st.REVISION, dtype=torch.bfloat16)
-    name = f"c{seed}" if not limit else "cprobe"
+    name = f"c{seed}"
     tracer, provider = tracer_to_file(out / "train" / name / "spans.jsonl")
     metrics = train(model, tok, cfg, seed, train_ex, dev_ex, work / "adapters" / name, tracer, f"train-{name}")
     provider.shutdown()
     del model
     gc.collect()
     torch.cuda.empty_cache()
-    run = Run(f"train-{name}", "C", "train", params=cfg.as_dict() | {"seed": seed, "limit": limit or 0},
+    run = Run(f"train-{name}", "C", "train", params=cfg.as_dict() | {"seed": seed},
               metrics={k: v for k, v in metrics.items() if k != "loss_curve"})  # fmt: skip
     run.artifacts["adapter_sha256"] = metrics["adapter_sha256"]
     run.finish(out / "train" / name, ROOT)
     (out / "train" / name / "loss_curve.json").write_text(json.dumps(metrics["loss_curve"]) + "\n", encoding="utf-8")
-    if not limit:  # adapters come back (about 130 MB each); M5 pushes them to its pod
-        pack = out / "adapters" / f"{name}.tgz"
-        pack.parent.mkdir(parents=True, exist_ok=True)
-        with tarfile.open(pack, "w:gz") as tar:
-            tar.add(work / "adapters" / name, arcname=name)
+    pack = out / "adapters" / f"{name}.tgz"  # adapters come back (about 130 MB each); M5 pushes them to its pod
+    pack.parent.mkdir(parents=True, exist_ok=True)
+    with tarfile.open(pack, "w:gz") as tar:
+        tar.add(work / "adapters" / name, arcname=name)
     log(f"train {name}: {metrics['optimizer_steps']} steps, loss {metrics['loss_first']} -> {metrics['loss_last']}, "
         f"{metrics['train_seconds']} s, peak {metrics['peak_gpu_mem_gb']} GB")  # fmt: skip
     return metrics
@@ -418,9 +490,12 @@ def run_task(task: str, work: Path, out: Path, inbox: Path, b_star: str) -> dict
     report: dict[str, Any] = {"task": task, "steps": [], "started_utc": time.strftime("%Y-%m-%dT%H:%M:%SZ")}
     data: Data | None = None
     dev_joint: dict[int, float] = {}
+    summary = Summary(out / "summary.json", task)
     for p in plan:
         t0 = time.perf_counter()
         entry: dict[str, Any] = {"step": p.name, "arm": p.arm}
+        summary.begin(p.name, p.arm)
+        log(f"step {p.name} {p.arm}: started")
         if p.name == "data":
             data = step_data(work)
             entry["counts"] = {s: len(data.get(s)) for s in ("train", "train_dev", "dev_main", "dev_injection", "pii")}
@@ -436,35 +511,8 @@ def run_task(task: str, work: Path, out: Path, inbox: Path, b_star: str) -> dict
                 with tarfile.open(inbox / name) as tar:
                     tar.extractall(work / "adapters", filter="data")
             entry["inputs"] = sorted(expected)
-        elif p.name == "serve_base_smoke":
-            srv = vllm(work, "vllm-base")
-            entry["load_s"] = srv.load_s
-            try:
-                entry["eval"] = evaluate_subset("B0", data, out, task, 5)
-            finally:
-                srv.stop()
-        elif p.name == "train_tiny":  # 320 rows = 20 optimizer steps: enough to time a step and read peak memory
-            entry["train"] = {k: v for k, v in train_seed(13, data, out, work, limit=320).items() if k != "loss_curve"}
-        elif p.name == "serve_lora_smoke":
-            srv = vllm(work, "vllm-lora", {"cprobe": str(work / "adapters" / "cprobe")})
-            entry["load_s"] = srv.load_s
-            try:
-                entry["eval"] = evaluate_subset("Cprobe", data, out, task, 5)
-            finally:
-                srv.stop()
-        elif p.name == "merge_quantize_smoke":
-            entry["merge"] = merge_quantize("cprobe", work)
-            srv, entry["d_backend"] = d_quality_server(work, "llama-d-smoke")
-            entry["load_s"] = srv.load_s
-            try:
-                entry["eval"] = evaluate_subset("D", data, out, task, 5)
-            finally:
-                srv.stop()
-            srv = llama_server(work, "llama-d-cpu4", "cpu4")
-            try:
-                entry["latency_cpu4"] = throughput("D", data, 1, 5)
-            finally:
-                srv.stop()
+        elif p.name == "train_slice":
+            entry["slice"] = train_slice(int(p.arm[1:]), data, summary)
         elif p.name == "train":
             seed = int(p.arm[1:])
             entry["train"] = {k: v for k, v in train_seed(seed, data, out, work).items() if k != "loss_curve"}
@@ -514,6 +562,8 @@ def run_task(task: str, work: Path, out: Path, inbox: Path, b_star: str) -> dict
         else:
             raise RuntimeError(f"no handler for step {p}")
         entry["seconds"] = round(time.perf_counter() - t0, 1)
+        summary.end(p.name, p.arm, entry["seconds"])
+        log(f"step {p.name} {p.arm}: done in {entry['seconds']} s")
         report["steps"].append(entry)
         (out / f"{task}.json").write_text(json.dumps(report, indent=2, sort_keys=True) + "\n", encoding="utf-8")
     if task == "m4":
@@ -522,21 +572,6 @@ def run_task(task: str, work: Path, out: Path, inbox: Path, b_star: str) -> dict
     report["ended_utc"] = time.strftime("%Y-%m-%dT%H:%M:%SZ")
     (out / f"{task}.json").write_text(json.dumps(report, indent=2, sort_keys=True) + "\n", encoding="utf-8")
     return report
-
-
-def evaluate_subset(arm: str, data: Data, out: Path, task: str, n: int) -> dict[str, Any]:
-    """Probe only: a handful of dev requests to prove the endpoint answers in the contract. Never reported."""
-    endpoint = (
-        OpenAICompatArm(arm, "cprobe", "vllm", f"http://127.0.0.1:{st.VLLM_PORT}", timeout=120)
-        if arm == "Cprobe"
-        else arm_for(arm)[0]
-    )
-    folder = out / "runs" / f"{task}-{arm}"
-    tracer, provider = tracer_to_file(folder / "spans.jsonl")
-    recs = run_set(endpoint, "dev_main", data.get("dev_main")[:n], f"{task}-{arm}", 0, tracer, folder / "answers.jsonl")
-    provider.shutdown()
-    return {"n": len(recs), "valid": sum(r.valid for r in recs), "errors": sum(bool(r.error) for r in recs),
-            "latency": st.latency_summary([r.latency_s for r in recs])}  # fmt: skip
 
 
 def main(argv: list[str] | None = None) -> int:

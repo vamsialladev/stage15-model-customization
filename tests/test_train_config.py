@@ -4,7 +4,7 @@ from pathlib import Path
 
 import pytest
 
-from s15.train.config import load, lr_at, total_steps
+from s15.train.config import load, lr_at, slice_stop, total_steps
 from s15.train.examples import build, to_example
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -34,6 +34,13 @@ def test_schedule_warms_up_then_decays_to_zero() -> None:
     assert lr_at(warm - 1, total, cfg) == 1.0 and lr_at(warm, total, cfg) == 1.0  # peak, then decay starts
     middle_of_decay = warm + (total - warm) // 2
     assert lr_at(middle_of_decay, total, cfg) == pytest.approx(0.5, abs=0.01)
+
+
+def test_probe_slice_stops_at_its_steps_or_its_time() -> None:
+    """Owner decision G (c): 50 steps or 10 minutes, whichever comes first."""
+    assert slice_stop(0, 0.0, 50, 600) == "" and slice_stop(49, 599.9, 50, 600) == ""
+    assert slice_stop(50, 10.0, 50, 600) == "steps" and slice_stop(51, 10.0, 50, 600) == "steps"
+    assert slice_stop(12, 600.0, 50, 600) == "time" and slice_stop(50, 900.0, 50, 600) == "steps"
 
 
 def test_unregistered_schedule_refused(tmp_path: Path) -> None:

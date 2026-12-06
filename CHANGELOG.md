@@ -51,6 +51,12 @@ All notable changes to this project are documented here. The format follows
 - Pod client and reachability gate (ADR 0017): `httpx` with the User-Agent `stage15-model-customization/<version>`
   (probe-2's `urllib` requests got HTTP 403 from Cloudflare at RunPod's proxy); a pod that does not answer within 5
   minutes of boot is torn down at once. `mypy` over `src/s15` and `scripts` in CI ("Types"). Three more planted bugs.
+- Pod-side stop, probe slice, logs while waiting (ADR 0018, owner decision G, after probe-3b): at the in-pod deadline
+  minus 8 minutes the pod stops its job, finalises `summary.json`, packs the results and waits up to 5 minutes for the
+  fetch before deleting itself. `--task probe` is now a measurement: the data step, then 50 steps or 10 minutes of
+  the registered LoRA config, each step's time, tokens and peak memory logged as it ends. `pod.py wait` saves masked
+  logs every 5 minutes, and a pod that is "not found" counts as gone: `down` and the teardown proof follow (exit 13).
+  The probe's serving, tiny-training and arm-D smoke steps are removed. Twelve more planted bugs.
 
 ### Fixed (after probe-1)
 

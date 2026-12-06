@@ -446,6 +446,103 @@ def test_wait_timeout_tears_down(world) -> None:
     assert read_state()["pods"] == []
 
 
+def job_pages(clock: Clock, served: list[str]):
+    """A pod still in phase job whose log changes with the time, so each saved copy shows when it was taken."""
+
+    def http(method, url, token, body, timeout):
+        name = url.rsplit("/", 1)[-1]
+        served.append(name)
+        if name == "status":
+            return ok(b"phase job; now")
+        if name == "job.log":
+            return ok(f"step at {clock.now().isoformat()} Token={TOKEN}\n".encode())
+        return ok(b"", 404)
+
+    return http
+
+
+def test_wait_saves_masked_logs_every_five_minutes(world, capsys) -> None:
+    """Owner decision G (a): a masked copy at most 5 minutes old, while the job runs."""
+    ctx, clock, read_state, _ = world
+    assert up(ctx) == 0
+    assert pod.LOGS_EVERY_S == 300 and "summary.json" in pod.POD_LOGS
+    served: list[str] = []
+    ctx.http = job_pages(clock, served)
+    start = clock.now()
+    assert pod.main(["wait", "--session", "probe-1", "--every-s", "30", "--timeout-s", "1200"], ctx) == 12
+    # copies at 0, 5, 10 and 15 minutes while it ran, then the one before the teardown
+    assert served.count("job.log") == 5 and served.count("summary.json") == 5
+    out = capsys.readouterr().out
+    assert out.count("logs saved") == 5 and TOKEN not in out
+    saved = (ctx.gpu_dir / "probe-1" / "job.log").read_text(encoding="utf-8")
+    assert TOKEN not in saved and "[masked]" in saved
+    assert saved.startswith(f"step at {(start + timedelta(seconds=1200)).isoformat()}")  # the last copy
+    assert read_state()["pods"] == []
+
+
+def test_pod_not_found_counts_as_gone_and_the_teardown_is_proved(world, capsys) -> None:
+    """Probe-3b: the pod deleted itself and `wait` crashed with nothing saved. Now: gone, logs kept, proof."""
+    ctx, clock, _, set_state = world
+    assert up(ctx) == 0
+    served: list[str] = []
+    ctx.http = job_pages(clock, served)
+    real_get = ctx.ctl.get
+    calls = {"n": 0}
+
+    def get(pod_id, env):
+        calls["n"] += 1
+        if calls["n"] == 25:  # 12 minutes in, the in-pod deadline deletes the pod
+            set_state(pods=[])
+        return real_get(pod_id, env)
+
+    ctx.ctl.get = get
+    assert pod.main(["wait", "--session", "probe-1", "--every-s", "30", "--timeout-s", "3600"], ctx) == pod.WAIT_GONE
+    out = capsys.readouterr().out
+    assert "the pod is gone" in out and "not found" in out and TOKEN not in out
+    assert (ctx.gpu_dir / "probe-1" / "job.log").exists() and served.count("job.log") == 3  # 0, 5, 10 min
+    record = json.loads((ctx.gpu_dir / "probe-1.json").read_text(encoding="utf-8"))
+    assert record["gone_at_wait_utc"] and record["ended_utc"] and record["estimated_cost_usd"] > 0
+    proof = json.loads((ctx.gpu_dir / "teardown-proof.jsonl").read_text(encoding="utf-8").splitlines()[-1])
+    assert proof["clean"] and proof["pods"] == [] and proof["network_volumes"] == 0
+    assert "proof" in out and "0 pods, 0 network volumes" in out
+
+
+def test_pod_not_found_with_something_left_fails_the_proof(world) -> None:
+    ctx, clock, _, set_state = world
+    assert up(ctx) == 0
+    ctx.http = job_pages(clock, [])
+    set_state(pods=[], volumes=[{"id": "v1", "name": "left"}])  # the pod went, a volume did not
+    assert pod.main(["wait", "--session", "probe-1", "--every-s", "30", "--timeout-s", "600"], ctx) == 8
+
+
+def test_other_refusals_while_waiting_are_not_read_as_gone(world, capsys) -> None:
+    ctx = world[0]
+    assert up(ctx) == 0
+
+    def get(pod_id, env):
+        raise rp.Refused("runpodctl pod get did not answer within 60 s")
+
+    ctx.ctl.get = get
+    assert pod.main(["wait", "--session", "probe-1", "--every-s", "30", "--timeout-s", "600"], ctx) == 2
+    out = capsys.readouterr().out
+    assert "REFUSED: runpodctl pod get did not answer" in out and "the pod is gone" not in out
+    assert world[2]()["pods"]  # not deleted on a guess: the watchdog and `down` remain
+
+
+def test_down_survives_the_pod_deleting_itself_meanwhile(world, capsys) -> None:
+    """At the deadline the fetch lets the pod delete itself while `down` runs: a "not found" delete is not an error."""
+    ctx, _, read_state, set_state = world
+    assert up(ctx) == 0
+
+    def delete(pod_id, env):
+        set_state(pods=[])
+        raise rp.Refused(f"runpodctl pod delete exit 1: Error: pod {pod_id} not found")
+
+    ctx.ctl.delete = delete
+    assert pod.main(["down", "--session", "probe-1"], ctx) == 0
+    assert read_state()["pods"] == [] and "went by itself" in capsys.readouterr().out
+
+
 def tgz(members: dict[str, bytes], link: str | None = None) -> bytes:
     buf = io.BytesIO()
     with tarfile.open(fileobj=buf, mode="w:gz") as tar:

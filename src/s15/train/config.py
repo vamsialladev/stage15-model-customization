@@ -68,6 +68,15 @@ def total_steps(n_examples: int, cfg: TrainConfig) -> int:
     return math.ceil(n_examples / cfg.effective_batch) * cfg.epochs
 
 
+def slice_stop(steps_done: int, elapsed_s: float, max_steps: int, max_seconds: float) -> str:
+    """Probe slice (owner decision G): why to stop before the next step ("steps", "time"), or "" to go on."""
+    if steps_done >= max_steps:
+        return "steps"
+    if elapsed_s >= max_seconds:
+        return "time"
+    return ""
+
+
 def lr_at(step: int, total: int, cfg: TrainConfig) -> float:
     """Linear warm-up then cosine decay to 0, as a multiplier of the learning rate (step counts from 0)."""
     warm = max(1, math.ceil(total * cfg.warmup_ratio))

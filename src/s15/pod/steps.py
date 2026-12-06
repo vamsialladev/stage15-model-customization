@@ -36,6 +36,11 @@ LLAMA_CPP_BUILDS: dict[str, tuple[str, int, str]] = {
     "cudart": ("cudart-llama-b13006-bin-ubuntu-cuda-13.5-x64.tar.gz", 444_079_702,
                "610cd23efa929549a8f005cd884f0701bfda871f6fe07131e194d09ee1044745"),
 }  # fmt: skip
+# Probe slice (owner decision G, declared before probe-3c): the registered LoRA config on the full training set,
+# 50 optimizer steps or 10 minutes, whichever comes first, then one timed dev-loss pass over 160 train-dev rows.
+SLICE_STEPS = 50
+SLICE_SECONDS = 600
+SLICE_DEV_ROWS = 160
 D_LATENCY_THREADS = 4  # arm D latency: 4 CPU threads pinned to 4 cores (amendment 002)
 D_LATENCY_CASES = 100  # the first 100 dev main cases, one request at a time (M4 only)
 GGUF_QUANT = "Q4_K_M"
@@ -57,14 +62,8 @@ class Step:
 
 def plan(task: str, b_star: str = "") -> list[Step]:
     """The registered order. M4 runs B before any training (baseline first); M5 is the only task with held-out."""
-    if task == "probe":
-        return [
-            Step("data"),
-            Step("serve_base_smoke", "B0", ("dev_main",)),
-            Step("train_tiny"),
-            Step("serve_lora_smoke", "C", ("dev_main",)),
-            Step("merge_quantize_smoke"),
-        ]
+    if task == "probe":  # a measurement, not the job (owner decision G): data, then a timed slice of training
+        return [Step("data"), Step("train_slice", f"C{SEEDS[0]}")]
     if task == "m4":
         return [
             Step("data"),

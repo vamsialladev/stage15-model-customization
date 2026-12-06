@@ -28,7 +28,11 @@ def main(argv: list[str]) -> int:
         out = state.get("volumes", [])
     elif argv[:2] == ["pod", "get"]:
         pod = next((p for p in state["pods"] if p["id"] == argv[2]), None)
-        out = dict(pod, uptimeSeconds=state.get("uptime", 60)) if pod else {}
+        if pod:
+            out = dict(pod, uptimeSeconds=state.get("uptime", 60))
+        else:  # what the real one said in probe-3b once the pod had deleted itself
+            code = 1
+            sys.stderr.write(f"Error: pod {argv[2]} not found\n")
     elif argv[:2] == ["pod", "delete"]:
         state["pods"] = [p for p in state["pods"] if p["id"] != argv[2]]
         out = {"deleted": argv[2]}
