@@ -60,6 +60,24 @@ All notable changes to this project are documented here. The format follows
 - Probe-3c record and the M4 plan (`docs/m4-plan.md`, `s15.pod.m4plan`): 7.99 s per optimizer step, 814 tokens/s,
   peak 17.0 GB on the L4; M4 extrapolated at 7.44 h, 9.68 h with a 30% margin, $6.68 at $0.69/h. A plan, not a
   result; M4 not approved.
+- M4 in four sessions, adapters before teardown, shell-rule hook (ADR 0019, owner decision H):
+  - Tasks `m4s1`, `m4s2a`, `m4s2b` and `m4s3` are cut from the m4 plan, so the registered order holds. Each
+    session's time and cost come from `s15.pod.m4plan.sessions`.
+  - Each trained adapter is served on its own. `pod.py wait` fetches it as soon as it is packed and keeps it only if
+    its SHA-256 matches. It is stored in the git-ignored `results/m4/adapters/` and its hash is recorded in
+    `results/m4/adapters.json`. This happens before every teardown.
+  - Session 3 and M5 check that hash on the laptop before `push` and on the pod before use.
+  - Eval steps record server start-up and seconds per request.
+  - A dev-pass test: eval mode, nothing kept for backward, back to training mode. Its planted bugs run in "Smoke train
+    (CPU)".
+  - `.claude/hooks/shell_guard.py` blocks sed, awk and heredocs in Bash and PowerShell calls.
+  - 14 more planted bugs (79 in all) plus 3 torch planted bugs.
+
+### Changed
+
+- The dev-loss pass releases unused CUDA cache blocks first. Probe-3c's out-of-memory warning came from a
+  fragmented allocator cache, not from a missing `torch.no_grad()`: the pass has run under `no_grad` and `eval()`
+  since PR #3. I first gave the wrong cause; verification row 69 corrects it.
 
 ### Fixed (after probe-1)
 

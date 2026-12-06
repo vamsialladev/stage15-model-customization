@@ -91,6 +91,13 @@ def attach_lora(model: Any, cfg: TrainConfig) -> Any:
 
 @torch.no_grad()
 def eval_loss(model: Any, data: Sequence[Encoded], pad_id: int, batch: int, device: str) -> float:
+    """Dev loss under no_grad and eval mode: nothing is kept for a backward pass (tests/test_train_smoke.py).
+
+    On CUDA the allocator's unused cached blocks are released first. In probe-3c the dev pass asked for 2.2 GB (one
+    micro-batch's float32 logits) while 22.5 GB sat in a fragmented cache: the request failed, the allocator freed its
+    cache and retried, and the pass finished (owner decision H; verification row 69)."""
+    if device == "cuda":
+        torch.cuda.empty_cache()
     model.eval()
     total, count = 0.0, 0
     for i in range(0, len(data), batch):

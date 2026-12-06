@@ -365,7 +365,8 @@ def test_in_pod_deadline_stops_the_job_saves_the_summary_then_deletes(
     assert final["stopped"]["reason"].startswith("in-pod deadline: job stopped 8 min before")
     assert any(a[:2] == ["pkill", "-TERM"] and "scripts/pod_job.py" in a for a in ran)
     pack = [a for a in ran if a[0] == "tar"]
-    assert pack == [["tar", "-C", str(tmp_path / "out"), "-czf", str(tmp_path / "serve" / "results.tgz"), "."]]
+    assert pack == [["tar", "-C", str(tmp_path / "out"), "--exclude=./adapters", "-czf",
+                     str(tmp_path / "serve" / "results.tgz"), "."]]  # fmt: skip
     assert ran.index(pack[0]) > max(i for i, a in enumerate(ran) if a[0] == "pkill")  # packed after the stop
     assert (tmp_path / "serve" / "status").read_text(encoding="utf-8").startswith("phase deadline")
     assert "waiting up to" in (tmp_path / "serve" / "selfdelete.log").read_text(encoding="utf-8")
@@ -429,6 +430,24 @@ def test_file_server_needs_the_token(tmp_path: Path, monkeypatch: pytest.MonkeyP
     assert b" 404 " in request(f"GET /etc/passwd HTTP/1.1\r\nAuthorization: Bearer {TOKEN}\r\n\r\n".encode())
 
 
+def test_file_server_serves_each_adapter_on_its_own(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Owner decision H (b): a packed adapter is fetched by itself as soon as it exists, with the token only; it is
+    left out of results.tgz (wrapper and in-pod stop alike)."""
+    monkeypatch.setenv("S15_OUT_DIR", str(tmp_path / "out"))
+    (tmp_path / "out" / "adapters").mkdir(parents=True)
+    (tmp_path / "out" / "adapters" / "c13.tgz").write_bytes(b"adapter-bytes")
+    request = server_handler(tmp_path, monkeypatch)
+    auth = f"Authorization: Bearer {TOKEN}\r\n"
+    got = request(f"GET /adapters/c13.tgz HTTP/1.1\r\n{auth}\r\n".encode())
+    assert b" 200 " in got and got.endswith(b"adapter-bytes") and b"application/gzip" in got
+    assert b" 401 " in request(b"GET /adapters/c13.tgz HTTP/1.1\r\n\r\n")
+    for bad in ("/adapters/../status", "/adapters/x13.tgz", "/adapters/c13.tgz.part", "/adapters/"):
+        assert b" 404 " in request(f"GET {bad} HTTP/1.1\r\n{auth}\r\n".encode()), bad
+    assert b"Content-Length: 0" in request(f"GET /adapters/c42.tgz HTTP/1.1\r\n{auth}\r\n".encode())  # not yet
+    wrapper = job.script("a" * 40, "m4s1")
+    assert "tar -C $D/out --exclude=./adapters -czf $S/results.tgz ." in wrapper
+
+
 def test_file_server_upload_rules(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     request = server_handler(tmp_path, monkeypatch)
     auth = f"Authorization: Bearer {TOKEN}\r\n"
@@ -452,6 +471,21 @@ def test_m4_runs_the_baseline_before_any_training() -> None:
     assert names[0] == ("data", "")
 
 
+def test_m4_sessions_keep_the_registered_order() -> None:
+    """Owner decision H (ADR 0019): M4 in three sessions cut from the m4 plan; nothing added, dropped or reordered."""
+    whole = [(s.name, s.arm) for s in steps.plan("m4")][1:]
+    parts = [[(s.name, s.arm) for s in steps.plan(t)] for t in steps.M4_SESSIONS]
+    assert all(p[0] == ("data", "") for p in parts)  # every session rebuilds and checks the data first
+    assert [x for p in parts for x in p[1:] if x != ("inputs", "")] == whole
+    assert parts[0][1:] == [("eval", "B0"), ("eval", "B5"), ("throughput", "B0"), ("train", "C13")]
+    assert parts[1][1:] == [("train", "C42")] and parts[2][1:] == [("train", "C1234")]  # one seed each (owner)
+    assert parts[3][1] == ("inputs", "") and ("inputs", "") not in parts[0] + parts[1] + parts[2]
+    assert steps.trained_in("m4s1") == ["C13"] and steps.trained_in("m4s2a") == ["C42"]
+    assert steps.trained_in("m4s2b") == ["C1234"]
+    assert steps.trained_in("m4s3") == [] and steps.trained_in("probe") == []
+    assert set(steps.M4_SESSIONS) <= set(job.TASKS)
+
+
 def test_probe_is_a_measurement_not_the_job() -> None:
     """Owner decision G (c): the data step, then one timed slice of the registered LoRA config; nothing else."""
     assert [(s.name, s.arm) for s in steps.plan("probe")] == [("data", ""), ("train_slice", "C13")]
@@ -459,7 +493,7 @@ def test_probe_is_a_measurement_not_the_job() -> None:
 
 
 def test_heldout_only_in_m5() -> None:
-    for task in ("probe", "m4"):
+    for task in ("probe", "m4", *steps.M4_SESSIONS):
         assert not any(set(s.case_sets) & set(steps.HELDOUT_SETS) for s in steps.plan(task))
     m5 = steps.plan("m5", "B5")
     assert all(not s.case_sets or set(s.case_sets) == set(steps.HELDOUT_SETS) for s in m5)

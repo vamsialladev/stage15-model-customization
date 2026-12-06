@@ -28,11 +28,66 @@ class Assumptions:
     d_request_s: float = 1.0  # arm D quality on the CUDA llama.cpp build
     d_server_start_s: float = 60.0
     d_latency_request_s: float = 5.0  # arm D latency: 4 pinned CPU cores, 100 cases
+    upload_s: float = 360.0  # session 3: three 130 MB adapters pushed through the proxy
 
 
 def vllm_starts(plan: list[st.Step]) -> int:
     """Each B eval, C eval and throughput step starts its own vLLM server (scripts/pod_job.py)."""
     return sum(1 for s in plan if (s.name == "eval" and s.arm != "D") or s.name == "throughput")
+
+
+SESSION_LIMIT_H = 4.0  # decision 7: sessions of at most 4 h, margin included (owner decision H)
+
+
+def train_seed_s(slice_: dict[str, Any], a: Assumptions) -> float:
+    """Training one seed, from the slice (the formula in `estimate`'s docstring)."""
+    steps_per_seed = slice_["epochs"] * slice_["steps_per_epoch"]
+    return (
+        slice_["build_s"] + slice_["model_load_s"] + slice_["encode_s"] + slice_["first_step_s"]
+        + (steps_per_seed - 1) * slice_["mean_step_s"]
+        + slice_["epochs"] * slice_["dev_eval_s"] * slice_["full_dev_rows"] / slice_["dev_rows"] + a.adapter_save_s
+    )  # fmt: skip
+
+
+def step_s(step: st.Step, train_s: float, a: Assumptions) -> float:
+    """One plan step after the data step, in seconds; the same parts `estimate` adds up."""
+    if step.name == "train":
+        return train_s
+    if step.name == "eval" and step.arm != "D":
+        return a.vllm_start_s + step.repeats * EVAL_REQUESTS * a.vllm_request_s
+    if step.name == "throughput":
+        return a.vllm_start_s + a.throughput_step_s
+    if step.name == "merge_quantize":
+        return a.merge_quantize_s
+    if step.name == "eval":
+        return a.d_server_start_s + EVAL_REQUESTS * a.d_request_s
+    if step.name == "latency":
+        return a.d_server_start_s + st.D_LATENCY_CASES * a.d_latency_request_s
+    if step.name == "inputs":
+        return a.upload_s
+    raise ValueError(f"no time for step {step}")
+
+
+def sessions(slice_: dict[str, Any], boot_setup_s: float, data_s: float, a: Assumptions | None = None,
+             price_per_h: float = 0.69) -> dict[str, Any]:  # fmt: skip
+    """M4 by session (owner decision H): each session = boot and setup + data + its steps; planned = x (1 + 30%).
+    `fits` says whether a session's planned hours stay within the 4 h session limit."""
+    a = a or Assumptions()
+    train_s = train_seed_s(slice_, a)
+    out: dict[str, Any] = {}
+    for task in st.M4_SESSIONS:
+        seconds = boot_setup_s + data_s + sum(step_s(s, train_s, a) for s in st.plan(task) if s.name != "data")
+        planned = seconds / 3600 * (1 + MARGIN)
+        out[task] = {
+            "hours": round(seconds / 3600, 2),
+            "planned_hours": round(planned, 2),
+            "planned_cost_usd": round(planned * price_per_h, 2),
+            "fits": planned <= SESSION_LIMIT_H,
+        }
+    total = sum(v["hours"] for v in out.values())
+    return {"sessions": out, "hours": round(total, 2), "planned_hours": round(total * (1 + MARGIN), 2),
+            "planned_cost_usd": round(sum(v["planned_cost_usd"] for v in out.values()), 2), "margin": MARGIN,
+            "price_per_h": price_per_h, "assumptions": asdict(a)}  # fmt: skip
 
 
 def estimate(slice_: dict[str, Any], boot_setup_s: float, data_s: float, a: Assumptions | None = None,
@@ -44,12 +99,7 @@ def estimate(slice_: dict[str, Any], boot_setup_s: float, data_s: float, a: Assu
     a = a or Assumptions()
     plan = st.plan("m4")
     steps_per_seed = slice_["epochs"] * slice_["steps_per_epoch"]
-    dev_scale = slice_["full_dev_rows"] / slice_["dev_rows"]
-    train_seed = (
-        slice_["build_s"] + slice_["model_load_s"] + slice_["encode_s"] + slice_["first_step_s"]
-        + (steps_per_seed - 1) * slice_["mean_step_s"]
-        + slice_["epochs"] * slice_["dev_eval_s"] * dev_scale + a.adapter_save_s
-    )  # fmt: skip
+    train_seed = train_seed_s(slice_, a)
     eval_runs = sum(s.repeats for s in plan if s.name == "eval" and s.arm != "D")
     parts = {
         "boot_and_setup (measured)": boot_setup_s,

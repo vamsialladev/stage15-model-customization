@@ -149,9 +149,11 @@ def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description="Plant one bug per guard and require a test to fail.")
     parser.add_argument("--report", type=Path, default=ROOT / "mutation-report.md")
     parser.add_argument("--json", type=Path, default=ROOT / "mutation-report.json")
+    # tests/mutations-torch.toml runs in the Smoke train job, where torch is installed
+    parser.add_argument("--mutations", type=Path, default=MUTATIONS)
     args = parser.parse_args(argv)
 
-    mutations = load_mutations()
+    mutations = load_mutations(args.mutations)
     all_tests = tuple(sorted({test for mutation in mutations for test in mutation.tests}))
     baseline_code, baseline_output = run_pytest(all_tests, ROOT)
     baseline_ok = baseline_code == 0

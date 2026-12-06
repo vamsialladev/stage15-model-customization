@@ -34,8 +34,18 @@ jobs:
           pip install -r requirements-dev.txt -r requirements-train.txt
       - name: Smoke test (full output kept)
         run: python -m pytest -m torch tests/test_train_smoke.py -p no:cacheprovider 2>&1 | tee smoke-output.txt
+      - name: Planted bugs in torch code; a test must fail for each (tests/mutations-torch.toml)
+        run: |
+          python scripts/mutation_proof.py --mutations tests/mutations-torch.toml \
+            --report mutation-report.torch.md --json mutation-report.torch.json 2>&1 | tee -a smoke-output.txt
+          cat mutation-report.torch.md >> "$GITHUB_STEP_SUMMARY"
+      - name: The planted bugs were all removed again
+        run: git diff --exit-code
       - uses: actions/upload-artifact@v7
         if: always()
         with:
           name: smoke-output
-          path: smoke-output.txt
+          path: |
+            smoke-output.txt
+            mutation-report.torch.md
+            mutation-report.torch.json

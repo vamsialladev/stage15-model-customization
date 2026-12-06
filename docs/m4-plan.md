@@ -21,11 +21,14 @@ registered config, so one config was measured.
 | Data step (rebuild and check) | 22.5 s |
 | Boot and setup | 22 s (container up 4 s after the create; git installed, clone, pip). Probe-3b's was about 7.5 min (image pull); the plan uses 7.5 min |
 
-**Out-of-memory warning in the dev-loss pass.** `eval_loss` runs the model without `torch.no_grad()`, so it keeps an
-autograd graph for the LoRA weights. The allocator logged a failed 2.2 GB allocation with 0.94 GB free and then
-recovered; the pass completed. M4's training runs the same pass over all 809 train-dev rows after each epoch, so this
-is a real risk to M4 (decision H). Without the graph the pass should also be faster, so the dev-pass time below is on
-the slow side.
+**Out-of-memory warning in the dev-loss pass.**
+- The allocator logged a failed 2.2 GB allocation (one micro-batch's float32 logits) with 0.94 GB free. It then
+  freed its cache, retried, and the pass completed.
+- **Correction (verification row 69):** I first wrote that `eval_loss` runs without `torch.no_grad()`. It does not:
+  it has run under `@torch.no_grad()` and `model.eval()` since PR #3. The cause was a fragmented allocator cache,
+  with 22.5 GB reserved.
+- Decision H's fix releases the unused cache before each dev pass, and a test now proves the pass keeps nothing for
+  backward. The dev-pass time below is unchanged by this.
 
 ## Formula
 
@@ -61,11 +64,31 @@ Training per seed: 0.9 + 40.0 + 3.4 + 8.6 + 809 × 7.99 + 2 × 21.9 × 809 / 160
 Spend so far: GPU $1.7590 of $20 (probe-3c $0.1108), API $0.1335 of $2. M4 at the planned cost plus M5's GPU cap
 ($4) would bring GPU to about $12.4 of $20.
 
+## Sessions (owner decision H, ADR 0019)
+
+M4 runs in four sessions of at most 4 hours each, with the 30% margin included. They are cut from the m4 plan in the
+registered order. A two-seed session 2 would have taken 5.06 h with the margin, so the owner split it into 2a and 2b,
+one seed each (2026-12-06). Only session 1 is approved: at most 4 h, at most $2.76. Same formula, per session
+(`s15.pod.m4plan.sessions`):
+
+| Session | Steps | Hours | With 30% margin | Planned cost |
+|---|---|---|---|---|
+| m4s1 | boot, data, B0 dev ×2, B5 dev ×2, B0 throughput, train C13 | 0.13 + 0.01 + 0.13 + 0.29 + 0.10 + 1.88 = 2.54 | 3.30 | $2.28 |
+| m4s2a | boot, data, train C42 | 0.13 + 0.01 + 1.88 = 2.01 | 2.62 | $1.80 |
+| m4s2b | boot, data, train C1234 | 0.13 + 0.01 + 1.88 = 2.01 | 2.62 | $1.80 |
+| m4s3 | boot, data, push 3 adapters, C dev ×3, C throughput, merge, D dev, D latency | 0.13 + 0.01 + 0.10 + 0.20 + 0.22 + 0.10 + 0.33 + 0.14 + 0.16 = 1.38 | 1.79 | $1.24 |
+| **M4** | | **7.94** | **10.32** | **$7.12** (cap $8) |
+
+Four sessions add about 0.5 h of boots and data steps over the single-session 7.44 h. Session 3's 0.10 h for the
+uploads is an assumption (three 130 MB adapters). After session 1, sessions 2a, 2b and 3 are re-estimated from its
+measured numbers. If the total passes the $8 cap, I stop and tell the owner.
+
 ## Still unknown
 
 - vLLM start-up and time per request on this pod (base and with 3 LoRA adapters): assumed, never run on a pod.
+  Session 1 measures the base (each eval step records them).
 - Arm D: llama.cpp downloads, merge, GGUF conversion and quantize times; quality run on the CUDA build; latency on 4
   pinned CPU cores: assumed, never run on a pod.
-- The dev-loss pass after the `no_grad` fix (expected faster and smaller; not measured).
-- Whether the L4 is available for a session of about 10 hours, and the laptop watchdog for that long.
+- The full 809-row dev pass on the pod, with the cache released first (session 1 measures it inside training).
+- Fetching a 130 MB adapter through RunPod's proxy (session 1 measures it).
 - Boot time varies with the image cache: 22 s in probe-3c, about 7.5 min in probe-3b.

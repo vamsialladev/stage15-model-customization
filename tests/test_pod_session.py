@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import hashlib
 import io
 import json
 import sys
@@ -165,9 +166,22 @@ def test_training_tasks_need_amendment_002(world) -> None:
     assert up(ctx, task="m4", session="m4-1") == 0
 
 
+def pin_amendment_002(ctx: pod.Context) -> None:
+    (ctx.root / "prereg" / "pins.sha256").write_text(f"{'0' * 64}  prereg/amendment-002-pins.md\n", encoding="utf-8")
+
+
+def record_adapters(ctx: pod.Context, digests: dict[str, str] | None = None) -> dict[str, str]:
+    digests = digests or {f"c{s}.tgz": f"{i}" * 64 for i, s in enumerate((13, 42, 1234))}
+    path = ctx.root / pod.ADAPTER_RECORD
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(json.dumps(digests), encoding="utf-8")
+    return digests
+
+
 def test_m5_needs_b_star(world) -> None:
     ctx, _, _, _ = world
-    (ctx.root / "prereg" / "pins.sha256").write_text(f"{'0' * 64}  prereg/amendment-002-pins.md\n", encoding="utf-8")
+    pin_amendment_002(ctx)
+    record_adapters(ctx)
     assert up(ctx, task="m5", session="m5-1") == 2
     assert up(ctx, "--b-star", "B5", task="m5", session="m5-1") == 0
 
@@ -571,7 +585,8 @@ def test_safe_extract_refuses_escapes_and_links(tmp_path: Path) -> None:
 
 def test_heldout_answers_go_to_the_private_store(world) -> None:
     ctx, _, _, _ = world
-    (ctx.root / "prereg" / "pins.sha256").write_text(f"{'0' * 64}  prereg/amendment-002-pins.md\n", encoding="utf-8")
+    pin_amendment_002(ctx)
+    record_adapters(ctx)
     assert up(ctx, "--b-star", "B5", task="m5", session="m5-1") == 0
     ctx.http = lambda method, url, token, body, timeout: ok(tgz({"m5.json": b"{}"}))
     assert pod.main(["fetch", "--session", "m5-1"], ctx) == 0
@@ -585,3 +600,136 @@ def test_push_only_for_m5_and_only_plain_names(world, tmp_path: Path) -> None:
     f = tmp_path / "c13.tgz"
     f.write_bytes(b"x")
     assert pod.main(["push", "--session", "probe-1", "--file", str(f)], ctx) == 2
+
+
+# ---------- adapters reach the laptop before any teardown (owner decision H, b; ADR 0019) ----------
+
+ADAPTER = b"lora-adapter-bytes" * 500
+
+
+def adapter_pod(status: list[bytes], packed: dict, served: list[str], body: bytes = ADAPTER):
+    """A pod whose status follows `status` poll by poll; `packed` is what its live summary.json reports."""
+    polls = {"n": 0}
+
+    def http(method, url, token, b, timeout):
+        name = url.rsplit("/", 1)[-1]
+        served.append(name)
+        if name == "status":
+            polls["n"] += 1
+            return ok(status[min(polls["n"], len(status)) - 1])
+        if name == "summary.json":
+            return ok(json.dumps({"task": "m4s1", "adapters": packed}).encode())
+        if name == "c13.tgz" and name in packed:
+            return ok(body)
+        if name == "results.tgz":
+            return ok(tgz({"m4s1.json": b"{}"}))
+        return ok(b"", 404)
+
+    return http
+
+
+def packed_c13(body: bytes = ADAPTER) -> dict:
+    return {"c13.tgz": {"sha256": hashlib.sha256(body).hexdigest(), "bytes": len(body)}}
+
+
+def test_wait_fetches_each_adapter_as_soon_as_it_is_packed(world, capsys) -> None:
+    ctx, _, read_state, _ = world
+    pin_amendment_002(ctx)
+    assert up(ctx, task="m4s1", session="m4s1-1") == 0
+    packed: dict = {}
+    served: list[str] = []
+    job = adapter_pod([b"phase job; now"] * 4 + [b"phase done; now"], packed, served)
+
+    def http(method, url, token, b, timeout):
+        if served.count("status") == 2:  # training of the first seed ends between the 2nd and 3rd poll
+            packed.update(packed_c13())
+        return job(method, url, token, b, timeout)
+
+    ctx.http = http
+    assert pod.main(["wait", "--session", "m4s1-1", "--every-s", "30", "--timeout-s", "3600"], ctx) == 0
+    assert served.count("c13.tgz") == 1  # fetched once, at the first poll after it was packed
+    assert served.index("c13.tgz") < len(served) - 1 - served[::-1].index("status")  # before the job ended
+    digest = hashlib.sha256(ADAPTER).hexdigest()
+    assert (ctx.root / pod.ADAPTER_DIR / "c13.tgz").read_bytes() == ADAPTER
+    assert json.loads((ctx.root / pod.ADAPTER_RECORD).read_text(encoding="utf-8")) == {"c13.tgz": digest}
+    record = json.loads((ctx.gpu_dir / "m4s1-1.json").read_text(encoding="utf-8"))
+    assert record["adapters_fetched"]["c13.tgz"]["sha256"] == digest
+    assert read_state()["pods"]  # a finished job is torn down by hand, after the results
+    out = capsys.readouterr().out
+    assert "c13.tgz" in out and "matches" in out and "WARNING" not in out and TOKEN not in out
+    assert pod.main(["down", "--session", "m4s1-1"], ctx) == 0
+    assert read_state()["pods"] == []
+
+
+def test_an_adapter_that_does_not_match_is_never_kept(world, capsys) -> None:
+    ctx, _, _, _ = world
+    pin_amendment_002(ctx)
+    assert up(ctx, task="m4s1", session="m4s1-1") == 0
+    served: list[str] = []
+    ctx.http = adapter_pod([b"phase done; now"], packed_c13(), served, body=ADAPTER[:-1] + b"X")  # changed
+    assert pod.main(["wait", "--session", "m4s1-1", "--every-s", "30", "--timeout-s", "60"], ctx) == 0
+    assert not (ctx.root / pod.ADAPTER_DIR / "c13.tgz").exists() and not (ctx.root / pod.ADAPTER_RECORD).exists()
+    out = capsys.readouterr().out
+    assert "not the bytes the pod reported" in out and "WARNING: adapters not on the laptop yet" in out
+    # a different adapter under a recorded name never replaces the recorded one
+    ctx.http = adapter_pod([b"phase done; now"], packed_c13(), served)
+    record_adapters(ctx, {"c13.tgz": "f" * 64})
+    assert pod.main(["down", "--session", "m4s1-1"], ctx) == 0
+    assert "REFUSED: c13.tgz on the pod" in capsys.readouterr().out
+    assert json.loads((ctx.root / pod.ADAPTER_RECORD).read_text(encoding="utf-8")) == {"c13.tgz": "f" * 64}
+    assert not (ctx.root / pod.ADAPTER_DIR / "c13.tgz").exists()
+
+
+def test_a_failed_session_fetches_its_adapter_before_the_teardown(world) -> None:
+    ctx, _, read_state, _ = world
+    pin_amendment_002(ctx)
+    assert up(ctx, task="m4s1", session="m4s1-1") == 0
+    served: list[str] = []
+    ctx.http = adapter_pod([b"phase deadline; in-pod deadline"], packed_c13(), served)
+    assert pod.main(["wait", "--session", "m4s1-1", "--every-s", "30", "--timeout-s", "600"], ctx) == 1
+    assert served.index("job.log") < served.index("c13.tgz") < served.index("results.tgz")
+    assert (ctx.root / pod.ADAPTER_DIR / "c13.tgz").read_bytes() == ADAPTER
+    assert read_state()["pods"] == []  # torn down only after the adapter was on the laptop
+
+
+def test_down_fetches_an_adapter_still_on_the_pod_first(world) -> None:
+    ctx, _, read_state, _ = world
+    pin_amendment_002(ctx)
+    assert up(ctx, task="m4s1", session="m4s1-1") == 0
+    served: list[str] = []
+    ctx.http = adapter_pod([b"phase done; now"], packed_c13(), served)
+    assert pod.main(["down", "--session", "m4s1-1"], ctx) == 0
+    assert served.count("c13.tgz") == 1 and read_state()["pods"] == []
+    assert (ctx.root / pod.ADAPTER_DIR / "c13.tgz").exists()
+
+
+def test_a_probe_or_eval_session_fetches_no_adapter(world) -> None:
+    ctx, _, _, _ = world
+    assert up(ctx) == 0
+    served: list[str] = []
+    ctx.http = adapter_pod([b"phase done; now"], packed_c13(), served)
+    assert pod.main(["wait", "--session", "probe-1", "--every-s", "30", "--timeout-s", "60"], ctx) == 0
+    assert "c13.tgz" not in served
+
+
+def test_session_three_needs_every_adapter_recorded_and_push_checks_the_hash(world, tmp_path: Path) -> None:
+    ctx, _, _, _ = world
+    pin_amendment_002(ctx)
+    record_adapters(ctx, {"c13.tgz": hashlib.sha256(ADAPTER).hexdigest()})
+    assert up(ctx, task="m4s3", session="m4s3-1") == 2  # c42 and c1234 are not recorded yet
+    digests = record_adapters(ctx, {"c13.tgz": hashlib.sha256(ADAPTER).hexdigest(), "c42.tgz": "2" * 64,
+                                    "c1234.tgz": "3" * 64})  # fmt: skip
+    assert up(ctx, task="m4s3", session="m4s3-1") == 0
+    sent: list[tuple[str, bytes]] = []
+    ctx.http = lambda method, url, token, body, timeout: sent.append((url.rsplit("/", 1)[-1], body)) or ok(status=201)
+    good, bad, other = tmp_path / "c13.tgz", tmp_path / "x" / "c42.tgz", tmp_path / "c7.tgz"
+    good.write_bytes(ADAPTER)
+    bad.parent.mkdir()
+    bad.write_bytes(b"not the recorded adapter")
+    other.write_bytes(ADAPTER)
+    assert pod.main(["push", "--session", "m4s3-1", "--file", str(good)], ctx) == 0
+    assert pod.main(["push", "--session", "m4s3-1", "--file", str(bad)], ctx) == 2  # hash differs: not sent
+    assert pod.main(["push", "--session", "m4s3-1", "--file", str(other)], ctx) == 2  # not recorded: not sent
+    assert sent == [("c13.tgz", ADAPTER)] and digests["c13.tgz"] == hashlib.sha256(ADAPTER).hexdigest()
+    for task in ("m4s1", "m4s2a", "m4s2b"):
+        assert not pod._takes_inputs(task) and pod._takes_inputs("m4s3") and pod._takes_inputs("m5", "B5")
