@@ -23,6 +23,9 @@ COPY prereg ./prereg
 COPY data/safety ./data/safety
 COPY results/provenance ./results/provenance
 COPY docs/preregistration.md ./docs/preregistration.md
+# the shell-rule hook and its settings, so tests/test_shell_guard.py runs here too (ADR 0019)
+COPY .claude/hooks ./.claude/hooks
+COPY .claude/settings.json ./.claude/settings.json
 
 RUN useradd --create-home --uid 10001 runner && chown -R runner /app
 USER runner
