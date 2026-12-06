@@ -1,0 +1,29 @@
+# Planted bugs in code that needs torch. The "Smoke train (CPU)" job installs torch and runs
+#   python scripts/mutation_proof.py --mutations tests/mutations-torch.toml
+# with the same rules as tests/mutations.toml: each bug must make a listed test fail.
+
+# --- Dev-loss pass memory (owner decision H, item 1a) -----------------------------------------------------------
+
+[[mutation]]
+guard = "Dev pass memory"
+bug = "The dev-loss pass keeps activations for a backward pass (no torch.no_grad)"
+file = "src/s15/train/lora.py"
+find = "@torch.no_grad()\ndef eval_loss("
+replace = "def eval_loss("
+tests = ["tests/test_train_smoke.py::test_dev_pass_keeps_less_memory_than_a_training_step"]
+
+[[mutation]]
+guard = "Dev pass memory"
+bug = "The dev-loss pass runs in training mode (dropout on)"
+file = "src/s15/train/lora.py"
+find = "    model.eval()\n    total, count"
+replace = "    total, count"
+tests = ["tests/test_train_smoke.py::test_dev_pass_keeps_less_memory_than_a_training_step"]
+
+[[mutation]]
+guard = "Dev pass memory"
+bug = "The model is left in eval mode after the dev pass"
+file = "src/s15/train/lora.py"
+find = "    model.train()\n    return total / max(1, count)"
+replace = "    return total / max(1, count)"
+tests = ["tests/test_train_smoke.py::test_dev_pass_keeps_less_memory_than_a_training_step"]

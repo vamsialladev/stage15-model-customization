@@ -25,6 +25,7 @@ stored. No GPU session runs until the owner approves it and sets a new RunPod ke
 from __future__ import annotations
 
 import argparse
+import hashlib
 import json
 import os
 import subprocess
@@ -44,13 +45,19 @@ from s15.ledger import LEDGER_RELPATH, CapError, Ledger  # noqa: E402
 from s15.pod import http as podhttp  # noqa: E402
 from s15.pod import job, preflight  # noqa: E402
 from s15.pod import runpod as rp  # noqa: E402
-from s15.pod.steps import B_ARMS, INPUT_NAME  # noqa: E402
+from s15.pod import steps as st  # noqa: E402
+from s15.pod.steps import ADAPTER_PACK, B_ARMS, INPUT_NAME  # noqa: E402
 
 EXE = ROOT / "tools" / "bin" / "runpodctl.exe"
 # Proposed pin (Stage 11 D-013, ran on RunPod in Stage 11); confirmed or replaced in amendment 002 after the probe.
 IMAGE = "vllm/vllm-openai@sha256:20fdb089454afbb324efa4110a2c025ff7b27cc1a086e07aa580b18df8ad1ce1"  # tag v0.34.0
 MIN_CUDA = "13.0"  # the image needs CUDA >= 13.0 (Stage 11 D-016)
-TASKS_NEEDING_AMENDMENT_002 = ("m4", "m5")
+TASKS_NEEDING_AMENDMENT_002 = ("m4", "m4s1", "m4s2a", "m4s2b", "m4s3", "m5")
+# Trained adapters (owner decision H, ADR 0019): each is fetched as soon as the pod packs it, checked against the
+# SHA-256 the pod reports, kept in the git-ignored folder below (matched by `adapters/` in .gitignore), and its
+# SHA-256 is recorded in the committed file below. Later sessions and M5 push it back; both ends check it again.
+ADAPTER_DIR = Path("results") / "m4" / "adapters"
+ADAPTER_RECORD = Path("results") / "m4" / "adapters.json"
 IN_POD_MARGIN_MIN = 5  # the pod deletes itself this long before the laptop watchdog would (ADR 0015)
 REACH_AFTER_BOOT_S = 300  # reachability gate (owner, 2026-12-05): an answer through the proxy within 5 min of boot
 BOOT_WITHIN_S = 900  # a container that has not started 15 min after the create is torn down too
@@ -136,6 +143,11 @@ def cmd_up(args: argparse.Namespace, ctx: Context) -> int:
         raise rp.Refused(f"task {args.task} needs amendment 002 (image, llama.cpp and training pins) pinned first")
     if args.task == "m5" and args.b_star not in B_ARMS:
         raise rp.Refused("m5 needs --b-star B0 or B5, chosen on dev")
+    if _takes_inputs(args.task, args.b_star):
+        missing = sorted(f"c{s}.tgz" for s in st.SEEDS if f"c{s}.tgz" not in _adapter_record(ctx))
+        if missing:
+            raise rp.Refused(f"task {args.task} needs every adapter's SHA-256 in {ADAPTER_RECORD.as_posix()} on main "
+                             f"first; missing {missing}")  # fmt: skip
     if not commit_on_main(ctx.root, args.commit):
         raise rp.Refused(f"commit {args.commit[:12]} is not on the public main branch: the pod could not clone it")
     path = ctx.record_path(args.session)
@@ -307,10 +319,80 @@ def _save_logs(ctx: Context, session: str, record: Mapping[str, Any], quiet: boo
     return saved
 
 
-def _save_fetch_down(ctx: Context, session: str, record: Mapping[str, Any], code: int) -> int:
+def _takes_inputs(task: str, b_star: str = "") -> bool:
+    return any(s.name == "inputs" for s in st.plan(task, b_star or B_ARMS[0]))
+
+
+def _adapter_record(ctx: Context) -> dict[str, str]:
+    path = ctx.root / ADAPTER_RECORD
+    return {str(k): str(v) for k, v in _read(path).items()} if path.exists() else {}
+
+
+def _sha256(path: Path) -> str:
+    h = hashlib.sha256()
+    with path.open("rb") as fh:
+        for chunk in iter(lambda: fh.read(1 << 20), b""):
+            h.update(chunk)
+    return h.hexdigest()
+
+
+def _fetch_adapters(ctx: Context, session: str, record: dict[str, Any]) -> list[str]:
+    """Owner decision H (b): every adapter the pod reports as packed (in its live summary.json) comes to the laptop
+    before any teardown, checked against the SHA-256 and size the pod reports, and is recorded. An adapter already
+    here and recorded is skipped; one whose SHA-256 differs from the record is never overwritten. Never raises: a
+    failure is reported, tried again at the next poll, and the teardown still runs. Returns the names fetched now."""
+    got: list[str] = []
+    if not any(s.name == "train" for s in st.plan(record["task"], B_ARMS[0])):
+        return got
+    try:
+        token = ctx.values["S15_POD_TOKEN"]
+        raw = _get(ctx, f"{record['base_url']}/summary.json", token)
+        packed = (json.loads(raw).get("adapters") or {}) if raw else {}
+        known = _adapter_record(ctx)
+        for name, meta in sorted(packed.items()):
+            digest, size = str(meta.get("sha256", "")), int(meta.get("bytes", -1))
+            dest = ctx.root / ADAPTER_DIR / name
+            if not ADAPTER_PACK.fullmatch(name) or len(digest) != 64:
+                print(f"adapter entry {name[:40]!r} is not a packed adapter; ignored", flush=True)
+                continue
+            if name in known and known[name] != digest:
+                print(f"REFUSED: {name} on the pod has SHA-256 {digest[:12]}, but {known[name][:12]} is recorded; "
+                      "the recorded file is kept", flush=True)  # fmt: skip
+                continue
+            if name in known and dest.exists() and _sha256(dest) == digest:
+                continue  # here and checked already
+            body = _get(ctx, f"{record['base_url']}/adapters/{name}", token, timeout=900)
+            if body is None or len(body) != size or hashlib.sha256(body).hexdigest() != digest:
+                print(f"adapter {name}: not fetched or not the bytes the pod reported "
+                      f"({0 if body is None else len(body)} of {size} bytes); tried again", flush=True)  # fmt: skip
+                continue
+            dest.parent.mkdir(parents=True, exist_ok=True)
+            part = dest.with_suffix(".part")
+            part.write_bytes(body)
+            part.replace(dest)
+            known[name] = digest
+            _write(ctx.root / ADAPTER_RECORD, known)
+            record.setdefault("adapters_fetched", {})[name] = {"sha256": digest, "bytes": size, "at_utc": ctx.stamp()}
+            _write(ctx.record_path(session), record)
+            got.append(name)
+            print(f"adapter {name}: {size / 1e6:.1f} MB fetched, SHA-256 {digest[:12]} matches; kept in "
+                  f"{ADAPTER_DIR.as_posix()}/, recorded in {ADAPTER_RECORD.as_posix()}", flush=True)  # fmt: skip
+    except Exception as exc:  # noqa: BLE001 (never let a fetch block a teardown)
+        print(f"fetching adapters failed ({type(exc).__name__}); the teardown goes ahead", flush=True)
+    return got
+
+
+def _missing_adapters(record: Mapping[str, Any]) -> list[str]:
+    """Adapters this session trains that have not reached the laptop."""
+    done = set((record.get("adapters_fetched") or {}).keys())
+    return [f"c{a[1:]}.tgz" for a in st.trained_in(record["task"]) if f"c{a[1:]}.tgz" not in done]
+
+
+def _save_fetch_down(ctx: Context, session: str, record: dict[str, Any], code: int) -> int:
     """Every way out of `wait` except success: keep what the pod can still give, then tear down whatever happens."""
     try:
         _save_logs(ctx, session, record)
+        _fetch_adapters(ctx, session, record)
         try:
             _fetch(ctx, session, record)
         except Exception as exc:  # noqa: BLE001
@@ -376,6 +458,8 @@ def cmd_wait(args: argparse.Namespace, ctx: Context) -> int:
                                     f"{BOOT_WITHIN_S} s of the create", _code(reply), 11)  # fmt: skip
         shown = state or ("no answer yet: " + _code(reply))
         print(f"{ctx.stamp()} uptime {uptimes[-1]} s; phase {shown}", flush=True)
+        if reached and state not in ("failed", "deadline"):  # those two fetch on their way out, below
+            _fetch_adapters(ctx, args.session, record)  # each adapter as soon as it is packed (decision H, b)
         if (
             reached
             and state not in ("done", "failed", "deadline")
@@ -385,6 +469,9 @@ def cmd_wait(args: argparse.Namespace, ctx: Context) -> int:
             last_saved = ctx.now()
         if state == "done":
             _save_logs(ctx, args.session, record)  # results, the self-delete test and `down` follow by hand
+            missing = _missing_adapters(record)
+            if missing:
+                print(f"WARNING: adapters not on the laptop yet: {missing}; `down` tries once more first", flush=True)
             return 0
         if state in ("failed", "deadline"):
             print(f"the job reports phase {state}: saving logs and results, then tearing down", flush=True)
@@ -432,12 +519,17 @@ def cmd_fetch(args: argparse.Namespace, ctx: Context) -> int:
 
 def cmd_push(args: argparse.Namespace, ctx: Context) -> int:
     record = _read(ctx.record_path(args.session))
-    if record.get("task") != "m5":
-        raise rp.Refused("only an m5 session takes inputs")
+    if not _takes_inputs(record.get("task", ""), record.get("b_star", "")):
+        raise rp.Refused("only a session with an inputs step (m4s3, m5) takes inputs")
     name = args.name or args.file.name
     if not INPUT_NAME.fullmatch(name):
         raise rp.Refused(f"input name {name!r} is not allowed")
+    known = _adapter_record(ctx)
+    if name not in known:
+        raise rp.Refused(f"{name} is not recorded in {ADAPTER_RECORD.as_posix()}")
     body = args.file.read_bytes()
+    if hashlib.sha256(body).hexdigest() != known[name]:  # checked here and again on the pod (decision H, b)
+        raise rp.Refused(f"{name} does not match the SHA-256 recorded when it was fetched; not sent")
     reply = ctx.http("PUT", f"{record['base_url']}/in/{name}", ctx.values["S15_POD_TOKEN"], body, 900)
     if reply is None or reply.status != 201:
         raise rp.Refused(f"upload of {name} answered {_code(reply)}")
@@ -488,6 +580,11 @@ def _down(ctx: Context, session: str) -> int:
 
 
 def cmd_down(args: argparse.Namespace, ctx: Context) -> int:
+    """The manual teardown tries once more for any adapter not yet on the laptop (the watchdog does not: at its
+    deadline only the delete matters)."""
+    record = _read(ctx.record_path(args.session))
+    if not record.get("ended_utc") and record.get("base_url") and _missing_adapters(record):
+        _fetch_adapters(ctx, args.session, record)
     return _down(ctx, args.session)
 
 

@@ -8,7 +8,9 @@ The pod's entrypoint is replaced by a bash script that:
    image's own torch, transformers and vLLM held fixed (pip fails rather than replacing them);
 3. runs `scripts/pod_job.py --task <task>`, which fetches the pinned public data, rebuilds the case sets, refuses
    unless the rebuild equals the committed manifest and seal, and does the task's work;
-4. packs `out/` into `results.tgz`;
+4. packs `out/` into `results.tgz`, without `out/adapters/`: each trained adapter is served on its own as
+   `GET /adapters/c<seed>.tgz` as soon as it is packed, and the laptop fetches it and checks its SHA-256 before any
+   teardown (owner decision H, ADR 0019);
 5. serves `status`, `info.txt`, `pip.log`, `job.log` and `results.tgz` on port 8000 to requests that carry
    `Authorization: Bearer <S15_POD_TOKEN>` only (anything else gets 401). The server stays up after the job ends,
    so the container does not restart and nothing is lost before the laptop fetches it and deletes the pod.
@@ -36,7 +38,7 @@ from s15.pod.steps import check_args
 
 REPO_URL = "https://github.com/vamsialladev/stage15-model-customization.git"
 POD_DIR = "/s15"
-TASKS = ("probe", "m4", "m5")
+TASKS = ("probe", "m4", "m4s1", "m4s2a", "m4s2b", "m4s3", "m5")  # m4s*: M4 in four sessions (ADR 0019)
 FILES = ("status", "info.txt", "setup.log", "pip.log", "job.log", "results.tgz", "selfdelete.log", "summary.json")
 # In-pod deadline (ADR 0018, owner decision G): at T-8 min the server stops the job, finalises out/summary.json, packs
 # results.tgz and waits up to 5 min for the laptop to fetch it; then the pod deletes itself. The watchdog stays.
@@ -58,6 +60,7 @@ STOP_MARK = pathlib.Path(os.environ.get("S15_STOP_MARK", "/s15/stopped"))
 FILES = {"/status", "/info.txt", "/setup.log", "/pip.log", "/job.log", "/results.tgz", "/selfdelete.log",
          "/summary.json"}
 NAME = re.compile(r"/in/([a-z0-9][a-z0-9_.-]{0,80})")
+ADAPTER = re.compile(r"/adapters/(c[0-9]{1,4}\.tgz)")  # out/adapters/: fetched one by one, not in results.tgz
 MAX_UPLOAD = 400_000_000
 URLS = __URLS__
 STOP_BEFORE = __STOP_BEFORE__
@@ -108,7 +111,7 @@ def stop_job(reason):
     data["stopped"] = {"reason": reason, "at_utc": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())}
     OUT.mkdir(parents=True, exist_ok=True)
     summary.write_text(json.dumps(data, indent=2, sort_keys=True) + "\n")
-    RUN(["tar", "-C", str(OUT), "-czf", str(ROOT / "results.tgz"), "."], check=False)
+    RUN(["tar", "-C", str(OUT), "--exclude=./adapters", "-czf", str(ROOT / "results.tgz"), "."], check=False)
     note("job stopped; final summary and results.tgz ready; waiting up to " + str(FETCH_WAIT) + " s for the fetch")
 def start_deadline():
     deadline = float(os.environ.get("S15_DEADLINE_EPOCH", "0"))
@@ -157,9 +160,13 @@ class Handler(http.server.BaseHTTPRequestHandler):
         if not self._authorised():
             return
         name = self.path.split("?")[0]
-        if name not in FILES:
+        adapter = ADAPTER.fullmatch(name)
+        if adapter:
+            path = OUT / "adapters" / adapter.group(1)
+        elif name not in FILES:
             self.send_response(404); self.end_headers(); return
-        path = (OUT if name == "/summary.json" else ROOT) / name.lstrip("/")  # the summary is live, in out/
+        else:
+            path = (OUT if name == "/summary.json" else ROOT) / name.lstrip("/")  # the summary is live, in out/
         data = path.read_bytes() if path.exists() else b""
         if name.endswith(".log"):
             data = data[-2_000_000:]
@@ -236,7 +243,7 @@ torch.cuda.is_available()); print(torch.cuda.get_device_name(0)); print('free,to
     code=98; echo "CLONE_OR_CHECKOUT_FAILED" > $S/job.log
   fi
   st pack
-  [ -e $D/stopped ] || tar -C $D/out -czf $S/results.tgz . 2>> $S/job.log
+  [ -e $D/stopped ] || tar -C $D/out --exclude=./adapters -czf $S/results.tgz . 2>> $S/job.log
   if [ "$code" -eq 0 ]; then st done; else st "failed $code"; fi
 ) &
 exec python3 -c "import base64, os; exec(base64.b64decode(os.environ['S15_POD_SRV']))"

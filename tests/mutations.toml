@@ -288,7 +288,7 @@ tests = ["tests/test_pod_parts.py"]
 guard = "Pod-side stop"
 bug = "At the deadline the pod deletes itself without packing the final summary"
 file = "src/s15/pod/job.py"
-find = '''    RUN(["tar", "-C", str(OUT), "-czf", str(ROOT / "results.tgz"), "."], check=False)'''
+find = '''    RUN(["tar", "-C", str(OUT), "--exclude=./adapters", "-czf", str(ROOT / "results.tgz"), "."], check=False)'''
 replace = "    pass"
 tests = ["tests/test_pod_parts.py"]
 
@@ -320,8 +320,8 @@ tests = ["tests/test_pod_parts.py"]
 guard = "Pod-side stop"
 bug = "The dying job overwrites the server's deadline status and archive"
 file = "src/s15/pod/job.py"
-find = "  [ -e $D/stopped ] || tar -C $D/out -czf $S/results.tgz . 2>> $S/job.log"
-replace = "  tar -C $D/out -czf $S/results.tgz . 2>> $S/job.log"
+find = "  [ -e $D/stopped ] || tar -C $D/out --exclude=./adapters -czf $S/results.tgz . 2>> $S/job.log"
+replace = "  tar -C $D/out --exclude=./adapters -czf $S/results.tgz . 2>> $S/job.log"
 tests = ["tests/test_pod_parts.py"]
 
 [[mutation]]
@@ -467,10 +467,129 @@ bug = "A failed phase is torn down without saving its logs"
 file = "scripts/pod.py"
 find = '''    try:
         _save_logs(ctx, session, record)
-        try:'''
+        _fetch_adapters(ctx, session, record)'''
 replace = '''    try:
+        _fetch_adapters(ctx, session, record)'''
+tests = ["tests/test_pod_session.py"]
+
+# --- Adapters before teardown, M4 in three sessions (owner decision H, ADR 0019) ---------------------------------
+
+[[mutation]]
+guard = "Adapters before teardown"
+bug = "wait does not fetch an adapter while the job runs"
+file = "scripts/pod.py"
+find = "            _fetch_adapters(ctx, args.session, record)  # each adapter as soon as it is packed (decision H, b)"
+replace = "            pass"
+tests = ["tests/test_pod_session.py"]
+
+[[mutation]]
+guard = "Adapters before teardown"
+bug = "A failed or stopped session is torn down without fetching its adapter"
+file = "scripts/pod.py"
+find = '''        _save_logs(ctx, session, record)
+        _fetch_adapters(ctx, session, record)
+        try:'''
+replace = '''        _save_logs(ctx, session, record)
         try:'''
 tests = ["tests/test_pod_session.py"]
+
+[[mutation]]
+guard = "Adapters before teardown"
+bug = "A fetched adapter is kept without checking its SHA-256"
+file = "scripts/pod.py"
+find = "            if body is None or len(body) != size or hashlib.sha256(body).hexdigest() != digest:"
+replace = "            if body is None:"
+tests = ["tests/test_pod_session.py"]
+
+[[mutation]]
+guard = "Adapters before teardown"
+bug = "A different adapter replaces the recorded one"
+file = "scripts/pod.py"
+find = "            if name in known and known[name] != digest:"
+replace = "            if False:"
+tests = ["tests/test_pod_session.py"]
+
+[[mutation]]
+guard = "Adapters before teardown"
+bug = "The manual teardown does not try the missing adapter first"
+file = "scripts/pod.py"
+find = '''    if not record.get("ended_utc") and record.get("base_url") and _missing_adapters(record):'''
+replace = "    if False:"
+tests = ["tests/test_pod_session.py"]
+
+[[mutation]]
+guard = "Adapters before teardown"
+bug = "The pod packs the adapters into results.tgz too (about 130 MB each)"
+file = "src/s15/pod/job.py"
+find = "tar -C $D/out --exclude=./adapters -czf $S/results.tgz"
+replace = "tar -C $D/out -czf $S/results.tgz"
+tests = ["tests/test_pod_parts.py"]
+
+[[mutation]]
+guard = "Adapters before teardown"
+bug = "The pod server does not serve a packed adapter"
+file = "src/s15/pod/job.py"
+find = "            path = OUT / \"adapters\" / adapter.group(1)"
+replace = "            path = OUT / \"missing\" / adapter.group(1)"
+tests = ["tests/test_pod_parts.py"]
+
+[[mutation]]
+guard = "Adapter hash check"
+bug = "push sends a file that is not the recorded adapter"
+file = "scripts/pod.py"
+find = "    if hashlib.sha256(body).hexdigest() != known[name]:  # checked here and again on the pod (decision H, b)"
+replace = "    if False:"
+tests = ["tests/test_pod_session.py"]
+
+[[mutation]]
+guard = "Adapter hash check"
+bug = "Session 3 (or M5) starts before every adapter's SHA-256 is recorded"
+file = "scripts/pod.py"
+find = "    if _takes_inputs(args.task, args.b_star):"
+replace = "    if False:"
+tests = ["tests/test_pod_session.py"]
+
+[[mutation]]
+guard = "M4 session order"
+bug = "Session 1 runs a step that belongs to session 2a"
+file = "src/s15/pod/steps.py"
+find = '''    cuts = {"m4s1": (0, t[0] + 1),'''
+replace = '''    cuts = {"m4s1": (0, t[0] + 2),'''
+tests = ["tests/test_pod_parts.py"]
+
+# --- File tools only (owner decision H, 1c) ----------------------------------------------------------------------
+
+[[mutation]]
+guard = "Shell rule hook"
+bug = "The hook lets heredocs through"
+file = ".claude/hooks/shell_guard.py"
+find = '''    ("a heredoc (<<)", re.compile(r"<<")),'''
+replace = '''    ("a heredoc (<<)", re.compile(r"<<<<<<<<")),'''
+tests = ["tests/test_shell_guard.py"]
+
+[[mutation]]
+guard = "Shell rule hook"
+bug = "The hook lets sed through"
+file = ".claude/hooks/shell_guard.py"
+find = '''    ("sed", re.compile(r"(?<![\w-])sed(?![\w-])")),'''
+replace = '''    ("sed", re.compile(r"(?<![\w-])sedx(?![\w-])")),'''
+tests = ["tests/test_shell_guard.py"]
+
+[[mutation]]
+guard = "Shell rule hook"
+bug = "The hook reports but does not block (exit 0 instead of 2)"
+file = ".claude/hooks/shell_guard.py"
+find = "    return 2, ("
+replace = "    return 0, ("
+tests = ["tests/test_shell_guard.py"]
+
+[[mutation]]
+guard = "Shell rule hook"
+bug = "The hook is not wired to Bash"
+file = ".claude/settings.json"
+find = '''"matcher": "Bash|PowerShell"'''
+replace = '''"matcher": "PowerShell"'''
+tests = ["tests/test_shell_guard.py"]
 
 [[mutation]]
 guard = "Pod setup"

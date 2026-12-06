@@ -33,6 +33,7 @@ from s15 import cases as cs  # noqa: E402
 from s15.arms.openai_compat import OpenAICompatArm  # noqa: E402
 from s15.data.fetch import fetch_all  # noqa: E402
 from s15.pod import steps as st  # noqa: E402
+from s15.pod.job import TASKS  # noqa: E402
 from s15.runner import MAIN_SETS, messages_for, run_set, score_record  # noqa: E402
 from s15.tracing import tracer_to_file  # noqa: E402
 from s15.tracking import Run  # noqa: E402
@@ -316,6 +317,16 @@ def evaluate(arm: str, sets: tuple[str, ...], repeats: int, data: Data, out: Pat
     return summary
 
 
+def timed_eval(srv: Server, p: st.Step, data: Data, out: Path, task: str) -> tuple[dict[str, Any], dict[str, Any]]:
+    """An eval step with its timing for the M4 plan: server start, wall time, requests and seconds per request."""
+    t0 = time.perf_counter()
+    result = evaluate(p.arm, p.case_sets, p.repeats, data, out, task)
+    wall = round(time.perf_counter() - t0, 1)
+    requests = sum(int(v["n"]) for v in result.values())
+    return result, {"server_start_s": srv.load_s, "eval_s": wall, "requests": requests,
+                    "per_request_s": round(wall / requests, 3) if requests else None}  # fmt: skip
+
+
 def throughput(arm: str, data: Data, in_flight: int, n: int = 120) -> dict[str, Any]:
     endpoint, shots = arm_for(arm)
     examples = cs.examples(data.get("fewshot"))[:shots]
@@ -340,7 +351,13 @@ class Summary:
     def __init__(self, path: Path, task: str) -> None:
         self.path = path
         self.data: dict[str, Any] = {"task": task, "started_utc": time.strftime("%Y-%m-%dT%H:%M:%SZ"),
-                                     "current": None, "steps": [], "slice_steps": [], "slice": None}  # fmt: skip
+                                     "current": None, "steps": [], "slice_steps": [], "slice": None,
+                                     "adapters": {}}  # fmt: skip
+        self.save()
+
+    def adapter(self, name: str, digest: str, size: int) -> None:
+        """A packed adapter is complete: the laptop's `wait` fetches it and checks it against this (ADR 0019)."""
+        self.data["adapters"][name] = {"sha256": digest, "bytes": size}
         self.save()
 
     def save(self) -> None:
@@ -354,8 +371,8 @@ class Summary:
         self.data["current"] = {"step": step, "arm": arm, "started_utc": time.strftime("%Y-%m-%dT%H:%M:%SZ")}
         self.save()
 
-    def end(self, step: str, arm: str, seconds: float) -> None:
-        self.data["steps"].append({"step": step, "arm": arm, "seconds": seconds})
+    def end(self, step: str, arm: str, seconds: float, timing: dict[str, Any] | None = None) -> None:
+        self.data["steps"].append({"step": step, "arm": arm, "seconds": seconds, **(timing or {})})
         self.data["current"] = None
         self.save()
 
@@ -410,7 +427,7 @@ def train_slice(seed: int, data: Data, summary: Summary) -> dict[str, Any]:
     return result
 
 
-def train_seed(seed: int, data: Data, out: Path, work: Path) -> dict[str, Any]:
+def train_seed(seed: int, data: Data, out: Path, work: Path, summary: Summary) -> dict[str, Any]:
     import torch
     from transformers import AutoModelForCausalLM, AutoTokenizer
 
@@ -437,12 +454,19 @@ def train_seed(seed: int, data: Data, out: Path, work: Path) -> dict[str, Any]:
     run.artifacts["adapter_sha256"] = metrics["adapter_sha256"]
     run.finish(out / "train" / name, ROOT)
     (out / "train" / name / "loss_curve.json").write_text(json.dumps(metrics["loss_curve"]) + "\n", encoding="utf-8")
-    pack = out / "adapters" / f"{name}.tgz"  # adapters come back (about 130 MB each); M5 pushes them to its pod
+    # Each adapter goes to the laptop as soon as it is packed (owner decision H, ADR 0019): the server serves
+    # /adapters/<name>.tgz, `pod.py wait` fetches it and checks it against the SHA-256 in summary.json. Later sessions
+    # and M5 push it back and check it again. Not in results.tgz (about 130 MB each).
+    pack = out / "adapters" / f"{name}.tgz"
     pack.parent.mkdir(parents=True, exist_ok=True)
-    with tarfile.open(pack, "w:gz") as tar:
+    part = pack.with_suffix(".part")
+    with tarfile.open(part, "w:gz") as tar:
         tar.add(work / "adapters" / name, arcname=name)
+    part.replace(pack)  # whole file or none
+    summary.adapter(pack.name, sha256_file(pack), pack.stat().st_size)
     log(f"train {name}: {metrics['optimizer_steps']} steps, loss {metrics['loss_first']} -> {metrics['loss_last']}, "
-        f"{metrics['train_seconds']} s, peak {metrics['peak_gpu_mem_gb']} GB")  # fmt: skip
+        f"{metrics['train_seconds']} s, peak {metrics['peak_gpu_mem_gb']} GB; {pack.name} "
+        f"{pack.stat().st_size / 1e6:.1f} MB ready for the laptop")  # fmt: skip
     return metrics
 
 
@@ -494,6 +518,7 @@ def run_task(task: str, work: Path, out: Path, inbox: Path, b_star: str) -> dict
     for p in plan:
         t0 = time.perf_counter()
         entry: dict[str, Any] = {"step": p.name, "arm": p.arm}
+        timing: dict[str, Any] = {}  # measured for the M4 plan: server start, time per request, training time
         summary.begin(p.name, p.arm)
         log(f"step {p.name} {p.arm}: started")
         if p.name == "data":
@@ -515,21 +540,23 @@ def run_task(task: str, work: Path, out: Path, inbox: Path, b_star: str) -> dict
             entry["slice"] = train_slice(int(p.arm[1:]), data, summary)
         elif p.name == "train":
             seed = int(p.arm[1:])
-            entry["train"] = {k: v for k, v in train_seed(seed, data, out, work).items() if k != "loss_curve"}
+            metrics = train_seed(seed, data, out, work, summary)
+            entry["train"] = {k: v for k, v in metrics.items() if k != "loss_curve"}
+            timing = {"train_s": metrics["train_seconds"], "optimizer_steps": metrics["optimizer_steps"]}
         elif p.name == "eval" and p.arm in st.B_ARMS:
             srv = vllm(work, f"vllm-{p.arm}")
             try:
-                entry["eval"] = evaluate(p.arm, p.case_sets, p.repeats, data, out, task)
+                entry["eval"], timing = timed_eval(srv, p, data, out, task)
             finally:
                 srv.stop()
         elif p.name == "eval" and p.arm.startswith("C"):
             adapters = {f"c{s}": str(work / "adapters" / f"c{s}") for s in st.SEEDS}
             srv = vllm(work, f"vllm-{p.arm}", adapters)
             try:
-                entry["eval"] = evaluate(p.arm, p.case_sets, p.repeats, data, out, task)
+                entry["eval"], timing = timed_eval(srv, p, data, out, task)
             finally:
                 srv.stop()
-            if task == "m4":
+            if task in ("m4", "m4s3"):
                 n = len(data.get("dev_main"))
                 dev_joint[int(p.arm[1:])] = entry["eval"]["dev_main/0"]["joint_exact"] / n
         elif p.name == "throughput":
@@ -537,19 +564,20 @@ def run_task(task: str, work: Path, out: Path, inbox: Path, b_star: str) -> dict
                 {f"c{s}": str(work / "adapters" / f"c{s}") for s in st.SEEDS} if p.arm.startswith("C") else None
             )
             srv = vllm(work, f"vllm-tp-{p.arm}", tp_adapters)
+            timing = {"server_start_s": srv.load_s}
             try:
                 entry["throughput"] = [throughput(p.arm, data, k) for k in (1, 8)]
             finally:
                 srv.stop()
         elif p.name == "merge_quantize":
-            seed = st.median_seed(dev_joint) if task == "m4" else json.loads(
+            seed = st.median_seed(dev_joint) if task in ("m4", "m4s3") else json.loads(
                 (ROOT / "results" / "m4" / "median_seed.json").read_text(encoding="utf-8"))["seed"]  # fmt: skip
             entry["median_seed"] = seed
             entry["merge"] = merge_quantize(f"c{seed}", work)
         elif p.name == "eval" and p.arm == "D":
             srv, entry["backend"] = d_quality_server(work, "llama-d")
             try:
-                entry["eval"] = evaluate("D", p.case_sets, p.repeats, data, out, task)
+                entry["eval"], timing = timed_eval(srv, p, data, out, task)
             finally:
                 srv.stop()
         elif p.name == "latency" and p.arm == "D":  # amendment 002: pod CPU, 4 threads pinned to 4 cores
@@ -562,7 +590,8 @@ def run_task(task: str, work: Path, out: Path, inbox: Path, b_star: str) -> dict
         else:
             raise RuntimeError(f"no handler for step {p}")
         entry["seconds"] = round(time.perf_counter() - t0, 1)
-        summary.end(p.name, p.arm, entry["seconds"])
+        entry |= {"timing": timing} if timing else {}
+        summary.end(p.name, p.arm, entry["seconds"], timing)
         log(f"step {p.name} {p.arm}: done in {entry['seconds']} s")
         report["steps"].append(entry)
         (out / f"{task}.json").write_text(json.dumps(report, indent=2, sort_keys=True) + "\n", encoding="utf-8")
@@ -576,7 +605,7 @@ def run_task(task: str, work: Path, out: Path, inbox: Path, b_star: str) -> dict
 
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
-    parser.add_argument("--task", choices=("probe", "m4", "m5"), required=True)
+    parser.add_argument("--task", choices=TASKS, required=True)
     parser.add_argument("--work", type=Path, required=True)
     parser.add_argument("--out", type=Path, required=True)
     parser.add_argument("--inbox", type=Path, required=True)

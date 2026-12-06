@@ -50,6 +50,7 @@ HELDOUT_SETS = ("heldout_main", "heldout_injection")
 B_ARMS = ("B0", "B5")
 ARG_TOKEN = re.compile(r"[A-Za-z0-9_.=-]{1,64}")
 INPUT_NAME = re.compile(r"[a-z0-9][a-z0-9_.-]{0,80}")
+ADAPTER_PACK = re.compile(r"c[0-9]{1,4}\.tgz")  # one trained LoRA adapter, packed: c13.tgz
 
 
 @dataclass(frozen=True)
@@ -77,6 +78,8 @@ def plan(task: str, b_star: str = "") -> list[Step]:
             Step("eval", "D", DEV_SETS),
             Step("latency", "D", ("dev_main",)),  # amendment 002: pod CPU, 4 pinned cores, 100 cases
         ]
+    if task in M4_SESSIONS:
+        return m4_session(task)
     if task == "m5":
         if b_star not in B_ARMS:
             raise ValueError("m5 needs --b-star B0 or B5 (chosen on dev before held-out)")
@@ -89,6 +92,28 @@ def plan(task: str, b_star: str = "") -> list[Step]:
             Step("eval", "D", HELDOUT_SETS),
         ]
     raise ValueError(f"unknown task {task!r}")
+
+
+# M4 in four sessions of at most 4 h each with the margin (owner decision H, ADR 0019), cut from the m4 plan so the
+# registered order cannot drift: 1 = B0/B5 dev, B throughput, train the first seed; 2a and 2b = train one more seed
+# each (owner, 2026-12-06: two seeds did not fit 4 h); 3 = the rest. Each session rebuilds and checks the data first;
+# session 3 takes the three adapters as inputs, checked by SHA-256.
+M4_SESSIONS = ("m4s1", "m4s2a", "m4s2b", "m4s3")
+
+
+def m4_session(task: str) -> list[Step]:
+    body = plan("m4")[1:]  # without the data step, which every session runs first
+    t = [i for i, s in enumerate(body) if s.name == "train"]
+    cuts = {"m4s1": (0, t[0] + 1), "m4s2a": (t[0] + 1, t[1] + 1), "m4s2b": (t[1] + 1, t[2] + 1),
+            "m4s3": (t[2] + 1, len(body))}  # fmt: skip
+    start, end = cuts[task]
+    inputs = [Step("inputs")] if any(s.arm.startswith("C") and s.name != "train" for s in body[start:end]) else []
+    return [Step("data"), *inputs, *body[start:end]]
+
+
+def trained_in(task: str) -> list[str]:
+    """Adapters a task trains (each is fetched to the laptop as soon as it is packed, before any teardown)."""
+    return [s.arm for s in plan(task, B_ARMS[0]) if s.name == "train"]
 
 
 def check_args(args: Sequence[str]) -> list[str]:

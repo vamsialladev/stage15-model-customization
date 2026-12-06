@@ -20,6 +20,24 @@ def test_training_part_follows_the_formula() -> None:
     assert out["measured_share"] == 1.0
 
 
+def test_sessions_add_a_boot_and_data_step_each_and_check_the_4_hour_limit() -> None:
+    zero = m4plan.Assumptions(0, 0, 0, 0, 0, 0, 0, 0, 0)
+    out = m4plan.sessions(SLICE, boot_setup_s=360, data_s=0, a=zero)
+    per_seed_h = (2 + 20 + 8 + 5 + (810 - 1) * 2.0 + 2 * 16.0 * 809 / 160) / 3600
+    s = out["sessions"]
+    assert list(s) == ["m4s1", "m4s2a", "m4s2b", "m4s3"]
+    for task in ("m4s1", "m4s2a", "m4s2b"):  # one seed each (owner, 2026-12-06), plus boot (0.1 h)
+        assert s[task]["hours"] == round(0.1 + per_seed_h, 2) and s[task]["fits"]
+    assert s["m4s3"]["hours"] == 0.1  # nothing but boot when every assumption is zero
+    real = m4plan.sessions({**SLICE, "mean_step_s": 7.99, "dev_eval_s": 21.9, "model_load_s": 40.0}, 450, 22.5)
+    full = m4plan.estimate({**SLICE, "mean_step_s": 7.99, "dev_eval_s": 21.9, "model_load_s": 40.0}, 450, 22.5)
+    # four sessions = the single-session total + three more boots and data steps (the inputs upload aside)
+    extra = 3 * (450 + 22.5) / 3600 + m4plan.Assumptions().upload_s / 3600
+    assert real["hours"] == pytest.approx(full["hours"] + extra, abs=0.03)
+    assert real["planned_cost_usd"] == pytest.approx(sum(v["planned_cost_usd"] for v in real["sessions"].values()))
+    assert not m4plan.sessions({**SLICE, "mean_step_s": 30.0}, 450, 22.5)["sessions"]["m4s2a"]["fits"]
+
+
 def test_every_m4_step_is_counted_once() -> None:
     assert m4plan.vllm_starts(m4plan.st.plan("m4")) == 7  # B0, B5, B0 throughput, C x 3, C throughput
     out = m4plan.estimate(SLICE, boot_setup_s=450, data_s=60)
