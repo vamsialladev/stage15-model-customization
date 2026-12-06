@@ -32,4 +32,4 @@
   deletes early. A bash test (CI, ubuntu) shows the wrapper leaves the server's status and archive alone after the
   stop mark. `wait` tests: a copy every 5 minutes; "not found" proves the teardown; a volume left fails the proof;
   another refusal is not "gone"; `down` survives a pod that deleted itself. The slice rule is a pure function with
-  its own test; the smoke test runs `measure` on a tiny model. Twelve more planted bugs.
+  its own test; the smoke test runs `measure` on a tiny model. Eleven more planted bugs (65 in all).

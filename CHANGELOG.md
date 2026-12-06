@@ -56,7 +56,7 @@ All notable changes to this project are documented here. The format follows
   fetch before deleting itself. `--task probe` is now a measurement: the data step, then 50 steps or 10 minutes of
   the registered LoRA config, each step's time, tokens and peak memory logged as it ends. `pod.py wait` saves masked
   logs every 5 minutes, and a pod that is "not found" counts as gone: `down` and the teardown proof follow (exit 13).
-  The probe's serving, tiny-training and arm-D smoke steps are removed. Twelve more planted bugs.
+  The probe's serving, tiny-training and arm-D smoke steps are removed. Eleven more planted bugs (65 in all).
 
 ### Fixed (after probe-1)
 
