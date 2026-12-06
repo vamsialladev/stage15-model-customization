@@ -6,6 +6,7 @@
 
 | # | Decision | Recommended answer | Why it is yours |
 |---|---|---|---|
+| H | **Probe-3c measured training; M4 is longer than planned.** 7.99 s per optimizer step on the L4 (814 tokens/s, peak 17.0 GB allocated, 22.5 GB reserved). Extrapolated M4: 7.44 h, **9.68 h with a 30% margin, $6.68** (`docs/m4-plan.md`): inside the $8 M4 cap, but longer than the ≤ 4 h sessions of decision 7. Also, the dev-loss pass logged an out-of-memory warning: `eval_loss` has no `torch.no_grad()` (verification row 65) | (1) A $0 fix first: `eval_loss` under `torch.no_grad()`, with a test and a planted bug; merge on green. It changes no trained weight and no registered setting. (2) Split M4 into three sessions of at most 4 h each, in the registered order: data + B0/B5 dev + B throughput + train C13; then train C42 and C1234; then C dev, C throughput, merge, arm D. Adapters come back after each session with their SHA-256 (as M5 already does). About 0.5 h more in boots. (3) Then approve M4 at ≤ $8 in those sessions | Spend, session length (decision 7), and the code that runs M4 |
 | 1 | **Reading of the decision rule** "C beats A or B by X": I read it as *beats B (the same model untuned) by 5 points AND is within 2 points of A AND cheaper AND no safety regression* (ADR 0006) | Keep this reading. Beating only the weakest arm would justify leaving an API that is better; beating the API by 5 points near the ceiling would be unmeetable | It defines the stage's answer |
 | 2 | **No safety training data** (ADR 0005): safety training would need synthetic examples, which your rules allow only for personal information. Safety is tested on Stage 12's set with a never-trained prompt, and Stage 12's rules sit in front of anything public | Keep. The likely finding (tuning lowers model-alone safety) is itself the lesson | Safety design and the data rule |
 | 3 | **Base model** Qwen3-4B-Instruct-2507 (Apache-2.0), ADR 0001. Alternative: Phi-4-mini (MIT) | Keep Qwen3-4B | Shapes everything after |
@@ -25,8 +26,10 @@ corrected in verification row 53). Torn down, 0 pods, 0 volumes, $0.0110. Decisi
 git installed in the pod and a setup dry run (PR #15: fails on the old main, passes on the fix). Probe-3b: reached and
 set up, but the job was unfinished at the in-pod deadline and the pod deleted itself; no logs came back; 0 pods,
 0 volumes, $0.6408. Decision G approved 2026-12-06: the pod-side stop, the probe slice and logs while waiting
-(ADR 0018), then probe-3c. M4 training waits for the owner.
-Spend: **GPU $1.6482 of $20, API $0.1335 of $2**.
+(ADR 0018, PR #17, merged `a9faf79`). Probe-3c (2026-12-06): reached 22 s after boot, data step passed, 50 training
+steps of the registered config at 7.99 s each, 814 tokens/s, peak 17.0 GB; done in 9.6 min; 0 pods, 0 volumes;
+$0.1108. M4 extrapolated at 9.68 h with margin, $6.68 (`docs/m4-plan.md`). Waiting on decision H. M4 not approved.
+Spend: **GPU $1.7590 of $20, API $0.1335 of $2**.
 
 ## Done
 
