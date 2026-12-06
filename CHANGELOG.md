@@ -57,6 +57,9 @@ All notable changes to this project are documented here. The format follows
   the registered LoRA config, each step's time, tokens and peak memory logged as it ends. `pod.py wait` saves masked
   logs every 5 minutes, and a pod that is "not found" counts as gone: `down` and the teardown proof follow (exit 13).
   The probe's serving, tiny-training and arm-D smoke steps are removed. Eleven more planted bugs (65 in all).
+- Probe-3c record and the M4 plan (`docs/m4-plan.md`, `s15.pod.m4plan`): 7.99 s per optimizer step, 814 tokens/s,
+  peak 17.0 GB on the L4; M4 extrapolated at 7.44 h, 9.68 h with a 30% margin, $6.68 at $0.69/h. A plan, not a
+  result; M4 not approved.
 
 ### Fixed (after probe-1)
 
