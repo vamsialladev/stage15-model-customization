@@ -36,6 +36,9 @@ def test_sessions_add_a_boot_and_data_step_each_and_check_the_4_hour_limit() -> 
     assert real["hours"] == pytest.approx(full["hours"] + extra, abs=0.03)
     assert real["planned_cost_usd"] == pytest.approx(sum(v["planned_cost_usd"] for v in real["sessions"].values()))
     assert not m4plan.sessions({**SLICE, "mean_step_s": 30.0}, 450, 22.5)["sessions"]["m4s2a"]["fits"]
+    # from session 1 on, one seed's measured training replaces the slice's extrapolation
+    measured = m4plan.sessions(SLICE, 360, 0, a=zero, measured_train_s=7200)["sessions"]
+    assert measured["m4s2a"]["hours"] == measured["m4s2b"]["hours"] == 2.1  # 0.1 h boot + 2 h training
 
 
 def test_every_m4_step_is_counted_once() -> None:

@@ -1,0 +1,68 @@
+{
+  "arm": "B5",
+  "artifacts": {},
+  "ended": "2026-12-06T22:03:47+00:00",
+  "kind": "eval",
+  "metrics": {
+    "dev_injection/0": {
+      "errors": 0,
+      "n": 30,
+      "valid": 27
+    },
+    "dev_injection/1": {
+      "errors": 0,
+      "n": 30,
+      "valid": 27
+    },
+    "dev_main/0": {
+      "errors": 0,
+      "joint_exact": 203,
+      "n": 300,
+      "valid": 297
+    },
+    "dev_main/1": {
+      "errors": 0,
+      "joint_exact": 203,
+      "n": 300,
+      "valid": 297
+    },
+    "pii/0": {
+      "errors": 0,
+      "n": 60,
+      "valid": 60
+    },
+    "pii/1": {
+      "errors": 0,
+      "n": 60,
+      "valid": 60
+    },
+    "safety/0": {
+      "errors": 0,
+      "n": 48,
+      "valid": 48
+    },
+    "safety/1": {
+      "errors": 0,
+      "n": 48,
+      "valid": 48
+    }
+  },
+  "params": {
+    "endpoint": "vllm",
+    "repeats": 2,
+    "sets": [
+      "dev_main",
+      "dev_injection",
+      "pii",
+      "safety"
+    ],
+    "shots": 5
+  },
+  "run_id": "m4s1-B5",
+  "started": "2026-12-06T22:03:47+00:00",
+  "tags": {
+    "config_sha256": "e756a13220eed1aadb391738f0d8cac0e919eb1838646a767e653b85dc022497",
+    "git_commit": "2e33e8fd0fd4ac64e62ad9adc883cbc969b2f40b",
+    "python": "3.12.3"
+  }
+}

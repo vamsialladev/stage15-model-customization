@@ -73,6 +73,10 @@ All notable changes to this project are documented here. The format follows
   - `.claude/hooks/shell_guard.py` blocks sed, awk and heredocs in Bash and PowerShell calls.
   - 14 more planted bugs (79 in all) plus 3 torch planted bugs.
 
+- M4 session 1 record: B0/B5 dev ×2, B0 throughput and C13 trained on one L4 ($1.7373). The adapter's SHA-256 is in
+  `results/m4/adapters.json`. Sessions 2a, 2b and 3 are re-estimated from measured times (`m4plan.sessions(...,
+  measured_train_s=...)`): $4.70 left, M4 $6.44 of $8. Not approved yet.
+
 ### Changed
 
 - The dev-loss pass releases unused CUDA cache blocks first. Probe-3c's out-of-memory warning came from a

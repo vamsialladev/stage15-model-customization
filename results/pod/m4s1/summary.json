@@ -1,0 +1,52 @@
+{
+  "adapters": {
+    "c13.tgz": {
+      "bytes": 122476630,
+      "sha256": "49a6e532cc8c2bbabe537ad18154e21c826b16f458b8b9c81c0fc5950335f5ad"
+    }
+  },
+  "current": null,
+  "slice": null,
+  "slice_steps": [],
+  "started_utc": "2026-12-06T21:38:00Z",
+  "steps": [
+    {
+      "arm": "",
+      "seconds": 23.4,
+      "step": "data"
+    },
+    {
+      "arm": "B0",
+      "eval_s": 681.4,
+      "per_request_s": 0.778,
+      "requests": 876,
+      "seconds": 792.0,
+      "server_start_s": 105.0,
+      "step": "eval"
+    },
+    {
+      "arm": "B5",
+      "eval_s": 686.0,
+      "per_request_s": 0.783,
+      "requests": 876,
+      "seconds": 736.6,
+      "server_start_s": 45.0,
+      "step": "eval"
+    },
+    {
+      "arm": "B0",
+      "seconds": 161.4,
+      "server_start_s": 40.0,
+      "step": "throughput"
+    },
+    {
+      "arm": "C13",
+      "optimizer_steps": 810,
+      "seconds": 6637.2,
+      "step": "train",
+      "train_s": 6618.75
+    }
+  ],
+  "task": "m4s1",
+  "updated_utc": "2026-12-06T23:57:11Z"
+}

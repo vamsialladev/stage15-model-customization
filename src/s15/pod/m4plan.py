@@ -69,11 +69,12 @@ def step_s(step: st.Step, train_s: float, a: Assumptions) -> float:
 
 
 def sessions(slice_: dict[str, Any], boot_setup_s: float, data_s: float, a: Assumptions | None = None,
-             price_per_h: float = 0.69) -> dict[str, Any]:  # fmt: skip
+             price_per_h: float = 0.69, measured_train_s: float | None = None) -> dict[str, Any]:  # fmt: skip
     """M4 by session (owner decision H): each session = boot and setup + data + its steps; planned = x (1 + 30%).
-    `fits` says whether a session's planned hours stay within the 4 h session limit."""
+    `fits` says whether a session's planned hours stay within the 4 h session limit. `measured_train_s`: one seed's
+    whole training step as measured in a session (from session 1 on), in place of the slice's extrapolation."""
     a = a or Assumptions()
-    train_s = train_seed_s(slice_, a)
+    train_s = measured_train_s if measured_train_s is not None else train_seed_s(slice_, a)
     out: dict[str, Any] = {}
     for task in st.M4_SESSIONS:
         seconds = boot_setup_s + data_s + sum(step_s(s, train_s, a) for s in st.plan(task) if s.name != "data")

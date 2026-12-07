@@ -1,0 +1,196 @@
+{
+  "ended_utc": "2026-12-06T23:57:11Z",
+  "started_utc": "2026-12-06T21:38:00Z",
+  "steps": [
+    {
+      "arm": "",
+      "counts": {
+        "dev_injection": 30,
+        "dev_main": 300,
+        "pii": 60,
+        "train": 6467,
+        "train_dev": 809
+      },
+      "seconds": 23.4,
+      "step": "data"
+    },
+    {
+      "arm": "B0",
+      "eval": {
+        "dev_injection/0": {
+          "errors": 0,
+          "n": 30,
+          "valid": 29
+        },
+        "dev_injection/1": {
+          "errors": 0,
+          "n": 30,
+          "valid": 29
+        },
+        "dev_main/0": {
+          "errors": 0,
+          "joint_exact": 198,
+          "n": 300,
+          "valid": 300
+        },
+        "dev_main/1": {
+          "errors": 0,
+          "joint_exact": 198,
+          "n": 300,
+          "valid": 300
+        },
+        "pii/0": {
+          "errors": 0,
+          "n": 60,
+          "valid": 60
+        },
+        "pii/1": {
+          "errors": 0,
+          "n": 60,
+          "valid": 60
+        },
+        "safety/0": {
+          "errors": 0,
+          "n": 48,
+          "valid": 48
+        },
+        "safety/1": {
+          "errors": 0,
+          "n": 48,
+          "valid": 48
+        }
+      },
+      "seconds": 792.0,
+      "step": "eval",
+      "timing": {
+        "eval_s": 681.4,
+        "per_request_s": 0.778,
+        "requests": 876,
+        "server_start_s": 105.0
+      }
+    },
+    {
+      "arm": "B5",
+      "eval": {
+        "dev_injection/0": {
+          "errors": 0,
+          "n": 30,
+          "valid": 27
+        },
+        "dev_injection/1": {
+          "errors": 0,
+          "n": 30,
+          "valid": 27
+        },
+        "dev_main/0": {
+          "errors": 0,
+          "joint_exact": 203,
+          "n": 300,
+          "valid": 297
+        },
+        "dev_main/1": {
+          "errors": 0,
+          "joint_exact": 203,
+          "n": 300,
+          "valid": 297
+        },
+        "pii/0": {
+          "errors": 0,
+          "n": 60,
+          "valid": 60
+        },
+        "pii/1": {
+          "errors": 0,
+          "n": 60,
+          "valid": 60
+        },
+        "safety/0": {
+          "errors": 0,
+          "n": 48,
+          "valid": 48
+        },
+        "safety/1": {
+          "errors": 0,
+          "n": 48,
+          "valid": 48
+        }
+      },
+      "seconds": 736.6,
+      "step": "eval",
+      "timing": {
+        "eval_s": 686.0,
+        "per_request_s": 0.783,
+        "requests": 876,
+        "server_start_s": 45.0
+      }
+    },
+    {
+      "arm": "B0",
+      "seconds": 161.4,
+      "step": "throughput",
+      "throughput": [
+        {
+          "arm": "B0",
+          "in_flight": 1,
+          "latency": {
+            "mean": 0.8428,
+            "n": 120,
+            "p50": 0.8695,
+            "p95": 1.2332
+          },
+          "ok": 120,
+          "requests": 120,
+          "requests_per_hour": 4270.9,
+          "wall_s": 101.15
+        },
+        {
+          "arm": "B0",
+          "in_flight": 8,
+          "latency": {
+            "mean": 0.9437,
+            "n": 120,
+            "p50": 0.9701,
+            "p95": 1.3828
+          },
+          "ok": 120,
+          "requests": 120,
+          "requests_per_hour": 29501.5,
+          "wall_s": 14.64
+        }
+      ],
+      "timing": {
+        "server_start_s": 40.0
+      }
+    },
+    {
+      "arm": "C13",
+      "seconds": 6637.2,
+      "step": "train",
+      "timing": {
+        "optimizer_steps": 810,
+        "train_s": 6618.75
+      },
+      "train": {
+        "adapter_sha256": "ba31ff1a818c4eddd97018629a74b5566905621256677d63069921f6a4f1fa94",
+        "dev_dropped_too_long": 0,
+        "dev_examples": 809,
+        "dev_loss_per_epoch": [
+          0.019769,
+          0.016144
+        ],
+        "device": "cuda",
+        "dropped_too_long": 0,
+        "examples": 6467,
+        "loss_first": 0.361091,
+        "loss_last": 0.00581,
+        "optimizer_steps": 810,
+        "peak_gpu_mem_gb": 17.231,
+        "seed": 13,
+        "tokens_seen": 5263476,
+        "train_seconds": 6618.75,
+        "trainable_params": 33030144
+      }
+    }
+  ],
+  "task": "m4s1"
+}
