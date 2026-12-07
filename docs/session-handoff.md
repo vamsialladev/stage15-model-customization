@@ -6,7 +6,7 @@
 
 | # | Decision | Recommended answer | Why it is yours |
 |---|---|---|---|
-| I | **Approve sessions 2a, 2b and 3 after the session 1 report.** The owner split session 2 into 2a and 2b, one seed each (2026-12-06), so M4 runs in 4 sessions, each at most 4 h with the margin. Planned 10.32 h, $7.12 of the $8 cap (`docs/m4-plan.md`), to be re-estimated from session 1 | Approve each if session 1's re-estimate stays within its session's 4 h and M4's $8 | Spend |
+| I | **Approve sessions 2a, 2b and 3.** Session 1 done: $1.7373, adapter C13 fetched and checked, 0 pods and 0 volumes after. Re-estimated from its measured numbers (`docs/m4-plan.md`): m4s2a (train C42) 2.57 h with the margin, $1.77; m4s2b (train C1234) 2.57 h, $1.77; m4s3 (push adapters, C dev, merge, arm D) 1.68 h, $1.16. M4 $6.44 of $8 | Approve 2a and 2b now (each ≤ 4 h, ≤ $2.76), run one after the other with the same safeguards. Then 3 (≤ 4 h, ≤ $2.76) once both adapters are on the laptop and their hashes are on main | Spend |
 | 1 | **Reading of the decision rule** "C beats A or B by X": I read it as *beats B (the same model untuned) by 5 points AND is within 2 points of A AND cheaper AND no safety regression* (ADR 0006) | Keep this reading. Beating only the weakest arm would justify leaving an API that is better; beating the API by 5 points near the ceiling would be unmeetable | It defines the stage's answer |
 | 2 | **No safety training data** (ADR 0005): safety training would need synthetic examples, which your rules allow only for personal information. Safety is tested on Stage 12's set with a never-trained prompt, and Stage 12's rules sit in front of anything public | Keep. The likely finding (tuning lowers model-alone safety) is itself the lesson | Safety design and the data rule |
 | 3 | **Base model** Qwen3-4B-Instruct-2507 (Apache-2.0), ADR 0001. Alternative: Phi-4-mini (MIT) | Keep Qwen3-4B | Shapes everything after |
@@ -29,9 +29,10 @@ set up, but the job was unfinished at the in-pod deadline and the pod deleted it
 (ADR 0018, PR #17, merged `a9faf79`). Probe-3c (2026-12-06): reached 22 s after boot, data step passed, 50 training
 steps of the registered config at 7.99 s each, 814 tokens/s, peak 17.0 GB; done in 9.6 min; 0 pods, 0 volumes;
 $0.1108. M4 extrapolated at 9.68 h with margin, $6.68 (`docs/m4-plan.md`). Decision H approved: the $0 fixes
-(ADR 0019), then M4 session 1. Session 2 split into 2a and 2b (owner, 2026-12-06); 2a, 2b and 3 not approved
-(decision I).
-Spend: **GPU $1.7590 of $20, API $0.1335 of $2**.
+(ADR 0019, PR #19, merged `2e33e8f`), then M4 session 1. Session 2 split into 2a and 2b (owner, 2026-12-06).
+**M4 session 1 done** (2026-12-06): B0/B5 dev ×2, B0 throughput, C13 trained (810 steps); job 2.32 h; adapter
+`c13.tgz` fetched and checked before teardown; 0 pods, 0 volumes; $1.7373. 2a, 2b and 3 not approved (decision I).
+Spend: **GPU $3.4963 of $20 (M4 $1.7373 of $8), API $0.1335 of $2**.
 
 ## Done
 

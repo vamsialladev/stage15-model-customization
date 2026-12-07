@@ -83,12 +83,50 @@ Four sessions add about 0.5 h of boots and data steps over the single-session 7.
 uploads is an assumption (three 130 MB adapters). After session 1, sessions 2a, 2b and 3 are re-estimated from its
 measured numbers. If the total passes the $8 cap, I stop and tell the owner.
 
+## Session 1 measured (2026-12-06, pod `jr80elq8sbezwv`, commit `2e33e8f`)
+
+Job done (exit 0) in 2.32 h. The pod billed 2.52 h, $1.7373: 0.19 h of that came after the job ended (the adapter
+fetch, then about 9 minutes my teardown command spent waiting on a wrong check; verification row 72).
+
+| Part | Plan (h) | Measured | Note |
+|---|---|---|---|
+| Boot and setup | 0.13 (450 s) | 24 s (create to job start) | image cached; probe-3b took about 7.5 min |
+| Data | 0.01 | 23.4 s | rebuild equals the committed manifest and seal |
+| B0 dev ×2 | 0.21 | 792.0 s (0.22 h) | vLLM start 105 s (first start: includes the model download); 876 requests at 0.778 s |
+| B5 dev ×2 | 0.21 | 736.6 s (0.20 h) | vLLM start 45 s; 876 requests at 0.783 s |
+| B0 throughput | 0.10 | 161.4 s | start 40 s; 120 requests one at a time 101 s (p50 0.87 s), 8 in flight 14.6 s |
+| Train C13 (810 steps) | 1.88 | 6,637 s (1.84 h) | training loop 6,619 s; peak 17.23 GB allocated; dev loss 0.0198 → 0.0161 |
+| Adapter fetch | not planned | about 35 s | 122.5 MB, SHA-256 checked (`results/m4/adapters.json`) |
+| **Job** | **2.54** | **2.32 h** | |
+
+The CUDA allocator logged 8 failed 2.2 GB requests during training, the same retry as in probe-3c. Each time it
+freed its cache and went on; no step failed.
+
+**Re-estimate of the rest**, using the same formula with the measured numbers in place of assumptions:
+- vLLM start: 105 s (the slowest start measured).
+- Time per request: 0.783 s.
+- Throughput step: 121 s.
+- One seed's training: 6,637 s.
+- Boot: still 450 s (the slower boot seen).
+- Arm D, merge and the uploads: still assumptions.
+
+C's vLLM start with three adapters, and its time per request, are taken as equal to the base model's: not measured.
+
+| Session | Hours | With 30% margin | Planned cost | Fits 4 h |
+|---|---|---|---|---|
+| m4s1 (done) | 2.52 billed | | **$1.7373 actual** | yes |
+| m4s2a (train C42) | 1.98 | 2.57 | $1.77 | yes |
+| m4s2b (train C1234) | 1.98 | 2.57 | $1.77 | yes |
+| m4s3 (C dev, merge, arm D) | 1.29 | 1.68 | $1.16 | yes |
+| **M4** | | | **$6.44** (actual + planned) of the $8 cap | |
+
+GPU spend after M4 at this plan: about $8.20 of $20.
+
 ## Still unknown
 
-- vLLM start-up and time per request on this pod (base and with 3 LoRA adapters): assumed, never run on a pod.
-  Session 1 measures the base (each eval step records them).
+- vLLM start-up and time per request with 3 LoRA adapters (session 1 measured the base model only).
 - Arm D: llama.cpp downloads, merge, GGUF conversion and quantize times; quality run on the CUDA build; latency on 4
   pinned CPU cores: assumed, never run on a pod.
-- The full 809-row dev pass on the pod, with the cache released first (session 1 measures it inside training).
-- Fetching a 130 MB adapter through RunPod's proxy (session 1 measures it).
-- Boot time varies with the image cache: 22 s in probe-3c, about 7.5 min in probe-3b.
+- Pushing three 122.5 MB adapters to the pod (session 3; the fetch of one took about 35 s).
+- The full 809-row dev pass on its own: inside the training step, not timed separately.
+- Boot time varies with the image cache: 22–24 s in probe-3c and session 1, about 7.5 min in probe-3b.
