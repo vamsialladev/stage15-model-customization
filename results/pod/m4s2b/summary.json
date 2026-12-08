@@ -1,0 +1,28 @@
+{
+  "adapters": {
+    "c1234.tgz": {
+      "bytes": 122487135,
+      "sha256": "8321236de29d844df33777dbe1d386d998ebe93734994f558a30f336d339c2b1"
+    }
+  },
+  "current": null,
+  "slice": null,
+  "slice_steps": [],
+  "started_utc": "2026-12-08T19:59:03Z",
+  "steps": [
+    {
+      "arm": "",
+      "seconds": 10.6,
+      "step": "data"
+    },
+    {
+      "arm": "C1234",
+      "optimizer_steps": 810,
+      "seconds": 6753.8,
+      "step": "train",
+      "train_s": 6719.93
+    }
+  ],
+  "task": "m4s2b",
+  "updated_utc": "2026-12-08T21:51:47Z"
+}
