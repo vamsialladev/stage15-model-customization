@@ -76,6 +76,9 @@ All notable changes to this project are documented here. The format follows
 - M4 session 1 record: B0/B5 dev ×2, B0 throughput and C13 trained on one L4 ($1.7373). The adapter's SHA-256 is in
   `results/m4/adapters.json`. Sessions 2a, 2b and 3 are re-estimated from measured times (`m4plan.sessions(...,
   measured_train_s=...)`): $4.70 left, M4 $6.44 of $8. Not approved yet.
+- M4 sessions 2a and 2b records: C42 ($1.3546) and C1234 ($1.3178) trained with C13's config unchanged; both
+  adapters' SHA-256 in `results/m4/adapters.json`. Session 3 re-estimated at $1.16; M4 $5.57 of $8. 2b's laptop
+  watchdog left an empty log (verification row 80; handoff decision J).
 
 ### Changed
 

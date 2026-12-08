@@ -1318,3 +1318,5 @@
 {"at": "2026-12-05T23:54:42+00:00", "kind": "gpu", "micros": 640800, "note": "NVIDIA L4 0.69/h", "step": "probe-3b"}
 {"at": "2026-12-06T14:33:01+00:00", "kind": "gpu", "micros": 110800, "note": "NVIDIA L4 0.69/h", "step": "probe-3c"}
 {"at": "2026-12-07T00:08:40+00:00", "kind": "gpu", "micros": 1737300, "note": "NVIDIA L4 0.69/h", "step": "m4s1"}
+{"at": "2026-12-08T19:57:33+00:00", "kind": "gpu", "micros": 1354600, "note": "NVIDIA L4 0.69/h", "step": "m4s2a"}
+{"at": "2026-12-08T21:53:12+00:00", "kind": "gpu", "micros": 1317800, "note": "NVIDIA L4 0.69/h", "step": "m4s2b"}

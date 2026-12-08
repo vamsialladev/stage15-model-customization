@@ -1,0 +1,67 @@
+{
+  "arm": "C",
+  "artifacts": {
+    "adapter_sha256": "431e6122ffe2a9b8480fd303e751654e2e921febb6cab9469387fde45cd1f663"
+  },
+  "ended": "2026-12-08T21:51:43+00:00",
+  "kind": "train",
+  "metrics": {
+    "adapter_sha256": "431e6122ffe2a9b8480fd303e751654e2e921febb6cab9469387fde45cd1f663",
+    "dev_dropped_too_long": 0,
+    "dev_examples": 809,
+    "dev_loss_per_epoch": [
+      0.021304,
+      0.016557
+    ],
+    "device": "cuda",
+    "dropped_too_long": 0,
+    "examples": 6467,
+    "loss_first": 0.291981,
+    "loss_last": 0.048411,
+    "optimizer_steps": 810,
+    "peak_gpu_mem_gb": 17.23,
+    "seed": 1234,
+    "tokens_seen": 5263476,
+    "train_seconds": 6719.93,
+    "trainable_params": 33030144
+  },
+  "params": {
+    "alpha": 32,
+    "dropout": 0.05,
+    "dtype": "bfloat16",
+    "epochs": 2,
+    "grad_accum": 2,
+    "gradient_checkpointing": true,
+    "learning_rate": 0.0002,
+    "max_length": 512,
+    "micro_batch": 8,
+    "model_id": "Qwen/Qwen3-4B-Instruct-2507",
+    "r": 16,
+    "revision": "cdbee75f17c01a7cc42f958dc650907174af0554",
+    "schedule": "cosine",
+    "seed": 1234,
+    "seeds": [
+      13,
+      42,
+      1234
+    ],
+    "target_modules": [
+      "q_proj",
+      "k_proj",
+      "v_proj",
+      "o_proj",
+      "gate_proj",
+      "up_proj",
+      "down_proj"
+    ],
+    "warmup_ratio": 0.03,
+    "weight_decay": 0.0
+  },
+  "run_id": "train-c1234",
+  "started": "2026-12-08T21:51:43+00:00",
+  "tags": {
+    "config_sha256": "22ec553254cdbff4b3210128d2992aab4e607c5844edc453b76271ee7aebbd33",
+    "git_commit": "0e1f6a701af8b7a9e6713b2bca65c27ed2dea04d",
+    "python": "3.12.3"
+  }
+}

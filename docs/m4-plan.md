@@ -1,7 +1,8 @@
 # M4 plan: time and cost, extrapolated from probe-3c
 
-> A plan, not a result. **M4 is not approved.** Computed by `s15.pod.m4plan.estimate` (tested in
-> `tests/test_m4plan.py`) from the probe-3c slice (`results/pod/probe-3c/summary.json`), 2026-12-06.
+> A plan, not a result. Sessions 1, 2a and 2b were approved and are done; **session 3 is not approved.** Computed
+> by `s15.pod.m4plan.estimate` (tested in `tests/test_m4plan.py`) from the probe-3c slice
+> (`results/pod/probe-3c/summary.json`), 2026-12-06; measured sessions below.
 
 ## What probe-3c measured (one L4, Secure Cloud, $0.69/h listed)
 
@@ -68,7 +69,8 @@ Spend so far: GPU $1.7590 of $20 (probe-3c $0.1108), API $0.1335 of $2. M4 at th
 
 M4 runs in four sessions of at most 4 hours each, with the 30% margin included. They are cut from the m4 plan in the
 registered order. A two-seed session 2 would have taken 5.06 h with the margin, so the owner split it into 2a and 2b,
-one seed each (2026-12-06). Only session 1 is approved: at most 4 h, at most $2.76. Same formula, per session
+one seed each (2026-12-06). Session 1 was approved on 2026-12-06 and sessions 2a and 2b on 2026-12-08, each at most
+4 h and $2.76; session 3 is not approved. Same formula, per session
 (`s15.pod.m4plan.sessions`):
 
 | Session | Steps | Hours | With 30% margin | Planned cost |
@@ -121,6 +123,31 @@ C's vLLM start with three adapters, and its time per request, are taken as equal
 | **M4** | | | **$6.44** (actual + planned) of the $8 cap | |
 
 GPU spend after M4 at this plan: about $8.20 of $20.
+
+## Sessions 2a and 2b measured (2026-12-08, commit `0e1f6a7`)
+
+Both ran the training config of C13 unchanged: the run parameters differ from C13's only in the seed. The one code
+change since session 1's commit (`2e33e8f`) is `src/s15/pod/m4plan.py`, which the pod does not run.
+
+| Part | Plan (h) | 2a: C42, pod `0rh7mjketh4p5w` | 2b: C1234, pod `rvtsiganzsa4bo` |
+|---|---|---|---|
+| Boot and setup | 0.13 (450 s) | about 7 min (reached 19 s after boot, at 18:06:48; created 17:59:46) | 26 s (created 19:58:37, reached 19:59:18) |
+| Data | 0.01 | 17.4 s | 10.6 s |
+| Train (810 steps) | 1.84 (session 1's 6,637 s) | 6,544 s step, 6,505 s loop (1.82 h) | 6,754 s step, 6,720 s loop (1.88 h) |
+| Peak GPU memory | | 17.23 GB allocated | 17.23 GB allocated |
+| Dev loss, epoch 1 → 2 | | 0.0207 → 0.0178 | 0.0213 → 0.0166 |
+| Allocator out-of-memory retries (about 2.2 GB each, all recovered) | | 8 | 13 |
+| Adapter | | `c42.tgz`, 122,476,711 bytes, fetched 19:57:04, SHA-256 equal on pod, record and laptop | `c1234.tgz`, 122,487,135 bytes, fetched 21:52:45, SHA-256 equal on pod, record and laptop |
+| Billed | 1.98 (2.57 with margin, $1.77) | 1.96 h, **$1.3546** | 1.91 h, **$1.3178** |
+
+Training time across the three seeds: 6,619 s (C13), 6,505 s (C42), 6,720 s (C1234), a spread of 3%. The allocator
+retries were 8, 8 and 13 with the same settings, and no step failed. All three seeds ran with PyTorch's default
+allocator (no `PYTORCH_CUDA_ALLOC_CONF` is set anywhere in the repo or the pod's logs), unchanged between seeds, so
+the seeds stay comparable. Whether the retries cost time was not measured.
+
+**Re-estimate of session 3** (same inputs as above; it trains nothing, so the training times do not enter): 1.29 h,
+1.68 h with the margin, **$1.16** (boot kept at 450 s, the slow case; with the 26 s boot seen in 2b it is 1.53 h,
+$1.05). M4: **$4.4097 actual + $1.16 planned = $5.57** of the $8 cap. GPU after M4 at this plan: about $7.33 of $20.
 
 ## Still unknown
 

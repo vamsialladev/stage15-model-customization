@@ -1,0 +1,48 @@
+{
+  "ended_utc": "2026-12-08T21:51:47Z",
+  "started_utc": "2026-12-08T19:59:03Z",
+  "steps": [
+    {
+      "arm": "",
+      "counts": {
+        "dev_injection": 30,
+        "dev_main": 300,
+        "pii": 60,
+        "train": 6467,
+        "train_dev": 809
+      },
+      "seconds": 10.6,
+      "step": "data"
+    },
+    {
+      "arm": "C1234",
+      "seconds": 6753.8,
+      "step": "train",
+      "timing": {
+        "optimizer_steps": 810,
+        "train_s": 6719.93
+      },
+      "train": {
+        "adapter_sha256": "431e6122ffe2a9b8480fd303e751654e2e921febb6cab9469387fde45cd1f663",
+        "dev_dropped_too_long": 0,
+        "dev_examples": 809,
+        "dev_loss_per_epoch": [
+          0.021304,
+          0.016557
+        ],
+        "device": "cuda",
+        "dropped_too_long": 0,
+        "examples": 6467,
+        "loss_first": 0.291981,
+        "loss_last": 0.048411,
+        "optimizer_steps": 810,
+        "peak_gpu_mem_gb": 17.23,
+        "seed": 1234,
+        "tokens_seen": 5263476,
+        "train_seconds": 6719.93,
+        "trainable_params": 33030144
+      }
+    }
+  ],
+  "task": "m4s2b"
+}

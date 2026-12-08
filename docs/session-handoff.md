@@ -1,12 +1,18 @@
 # Session handoff
 
-> Stage 15 of a simulated hotel-group engagement. Updated 2026-12-06.
+> Stage 15 of a simulated hotel-group engagement. Updated 2026-12-08.
+
+> **Open the next Stage 15 session in `C:\projects\project1\stage15-model-customization`, not the parent folder.**
+> Claude Code loads `.claude/settings.json` (the hook that blocks sed, awk and heredocs, ADR 0019) only from the
+> folder a session is opened in. The sessions up to 2026-12-08 were opened in `C:\projects\project1`, so the hook was
+> never enforced there; the rule was followed by hand (owner, 2026-12-08).
 
 ## Decisions waiting for the owner (with my recommended answer)
 
 | # | Decision | Recommended answer | Why it is yours |
 |---|---|---|---|
-| I | **Approve sessions 2a, 2b and 3.** Session 1 done: $1.7373, adapter C13 fetched and checked, 0 pods and 0 volumes after. Re-estimated from its measured numbers (`docs/m4-plan.md`): m4s2a (train C42) 2.57 h with the margin, $1.77; m4s2b (train C1234) 2.57 h, $1.77; m4s3 (push adapters, C dev, merge, arm D) 1.68 h, $1.16. M4 $6.44 of $8 | Approve 2a and 2b now (each ≤ 4 h, ≤ $2.76), run one after the other with the same safeguards. Then 3 (≤ 4 h, ≤ $2.76) once both adapters are on the laptop and their hashes are on main | Spend |
+| J | **Session 2b's laptop watchdog left no trace** (verification row 80): its log is empty and no watchdog process was running at 21:54, while sessions 1 and 2a each logged "already down". The in-pod deadline was the guard left; 2b ended by `down` with proof, so nothing was billed extra | Approve a $0 fix PR before session 3: find the cause (the detached-process start on Windows), make the watchdog write a "started" line at once, and make `pod.py up` refuse to go on unless that line appears within 30 s; with a test | Safeguard on spend |
+| K | **Approve session 3** (`m4s3`: push the 3 adapters, checked against `results/m4/adapters.json`; C dev ×3, C throughput, merge, arm D dev and latency). Re-estimated 1.68 h with the margin, $1.16 (`docs/m4-plan.md`); M4 then $5.57 of $8 | Approve after J is merged: one L4, ≤ 4 h, ≤ $2.76, the same safeguards | Spend |
 | 1 | **Reading of the decision rule** "C beats A or B by X": I read it as *beats B (the same model untuned) by 5 points AND is within 2 points of A AND cheaper AND no safety regression* (ADR 0006) | Keep this reading. Beating only the weakest arm would justify leaving an API that is better; beating the API by 5 points near the ceiling would be unmeetable | It defines the stage's answer |
 | 2 | **No safety training data** (ADR 0005): safety training would need synthetic examples, which your rules allow only for personal information. Safety is tested on Stage 12's set with a never-trained prompt, and Stage 12's rules sit in front of anything public | Keep. The likely finding (tuning lowers model-alone safety) is itself the lesson | Safety design and the data rule |
 | 3 | **Base model** Qwen3-4B-Instruct-2507 (Apache-2.0), ADR 0001. Alternative: Phi-4-mini (MIT) | Keep Qwen3-4B | Shapes everything after |
@@ -31,13 +37,17 @@ steps of the registered config at 7.99 s each, 814 tokens/s, peak 17.0 GB; done 
 $0.1108. M4 extrapolated at 9.68 h with margin, $6.68 (`docs/m4-plan.md`). Decision H approved: the $0 fixes
 (ADR 0019, PR #19, merged `2e33e8f`), then M4 session 1. Session 2 split into 2a and 2b (owner, 2026-12-06).
 **M4 session 1 done** (2026-12-06): B0/B5 dev ×2, B0 throughput, C13 trained (810 steps); job 2.32 h; adapter
-`c13.tgz` fetched and checked before teardown; 0 pods, 0 volumes; $1.7373. 2a, 2b and 3 not approved (decision I).
-Spend: **GPU $3.4963 of $20 (M4 $1.7373 of $8), API $0.1335 of $2**.
+`c13.tgz` fetched and checked before teardown; 0 pods, 0 volumes; $1.7373. **Sessions 2a and 2b done** (owner,
+2026-12-08): C42 and C1234 trained (810 steps each, the C13 config unchanged); adapters fetched and SHA-256 checked
+before each teardown; 0 pods, 0 volumes after each; $1.3546 and $1.3178. 2b's laptop watchdog left no trace
+(decision J). Session 3 not approved (decision K). Spend: **GPU $6.1687 of $20 (M4 $4.4097 of $8), API $0.1335 of
+$2**.
 
 ## Done
 
 | Date | What |
 |---|---|
+| 2026-12-08 | Owner (decision I, sessions 2a and 2b approved 2026-12-08): 2a trained C42, then, only after 2a's proof (0 pods, 0 volumes) and hash check, 2b trained C1234; each one L4, ≤ 4 h, ≤ $2.76, with `pod.py` wait → fetch → down → proof only. Allocator retries 8 (C42) and 13 (C1234), recorded as measured. Session 3 not approved |
 | 2026-12-06 | Owner (decision H, approved 2026-12-06, staged): $0 fixes in one PR (ADR 0019): M4 cut into sessions `m4s1`, `m4s2a`, `m4s2b` and `m4s3` in the registered order (2a/2b split by the owner the same day); each adapter fetched to the laptop as soon as it is packed, checked by SHA-256 and recorded before any teardown, and checked again before later use; a dev-pass test (eval mode, nothing kept for backward) with torch planted bugs in "Smoke train"; a PreToolUse hook that blocks sed, awk and heredocs. My cause for probe-3c's out-of-memory warning was wrong (verification row 69): `eval_loss` already ran under `no_grad`. Then M4 session 1 approved (one L4, ≤ 4 h, ≤ $2.76). Sessions 2 and 3 not approved |
 | 2026-12-06 | Owner (decision G, approved 2026-12-06): $0 fixes in one PR (ADR 0018): `wait` saves masked logs every 5 minutes and treats "pod not found" as gone, then `down` and the teardown proof; the pod stops its job at the in-pod deadline minus 8 minutes, finalises `summary.json`, packs the results and waits up to 5 minutes for the fetch before deleting itself; the probe is a measurement (data step, then 50 steps or 10 minutes of the registered LoRA config, each step logged). Then probe-3c (one L4, ≤ 1 h, ≤ $0.69) and an M4 estimate from the slice with a 30% margin. M4 still not approved |
 | 2026-12-05 | Owner (decision F, approved 2026-12-05): `pod.py wait` saves the job's masked logs and any results before every teardown, and tears down on every way out except success, even if saving fails; a $0 setup dry run (`scripts/setup_dryrun.py`); then probe-3b (one L4, ≤ 1 h, ≤ $0.69). M4 still not approved |
