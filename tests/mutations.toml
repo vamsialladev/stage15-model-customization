@@ -358,18 +358,69 @@ tests = ["tests/test_pod_session.py"]
 
 [[mutation]]
 guard = "Logs while waiting"
-bug = "A pod that is gone crashes wait with no teardown proof (probe-3b)"
+bug = "A pod that is gone is taken for a runpodctl error, not recorded as gone (probe-3b)"
 file = "scripts/pod.py"
-find = "            if not _pod_gone(exc):\n                raise\n            # probe-3b"
-replace = "            if True:\n                raise\n            # probe-3b"
+find = "            if not _pod_gone(exc):  # a timeout or network error"
+replace = "            if True:  # a timeout or network error"
 tests = ["tests/test_pod_session.py"]
 
 [[mutation]]
 guard = "Logs while waiting"
 bug = "Any refusal while waiting is taken for a gone pod"
 file = "scripts/pod.py"
-find = '''    return "not found" in str(exc).lower()'''
+find = '''    return isinstance(exc, rp.Refused) and "not found" in str(exc).lower()'''
 replace = "    return True"
+tests = ["tests/test_pod_session.py"]
+
+[[mutation]]
+guard = "Logs while waiting"
+bug = "A failing runpodctl call is not tried again (owner, 2026-12-09)"
+file = "scripts/pod.py"
+find = "            if attempt == CTL_TRIES:\n                raise"
+replace = "            if True:\n                raise"
+tests = ["tests/test_pod_session.py"]
+
+[[mutation]]
+guard = "Logs while waiting"
+bug = "A lasting runpodctl error leaves wait with no save, fetch or teardown (session 3, 2026-12-09)"
+file = "scripts/pod.py"
+find = "                return _save_fetch_down(ctx, args.session, record, WAIT_CTL_ERROR)"
+replace = "                raise"
+tests = ["tests/test_pod_session.py"]
+
+[[mutation]]
+guard = "Teardown"
+bug = "A teardown that keeps failing ends quietly instead of saying it is not proven"
+file = "scripts/pod.py"
+find = '''        raise rp.Refused(
+            f"TEARDOWN NOT PROVEN'''
+replace = '''        return 8
+        raise rp.Refused(
+            f"TEARDOWN NOT PROVEN'''
+tests = ["tests/test_pod_session.py"]
+
+[[mutation]]
+guard = "Laptop awake"
+bug = "wait does not keep the screen on, so an idle screen-off can start Modern Standby (session 3)"
+file = "scripts/pod.py"
+find = "    keep_awake(True, display=True)"
+replace = "    keep_awake(True)"
+tests = ["tests/test_pod_session.py"]
+
+[[mutation]]
+guard = "Laptop awake"
+bug = "wait never releases its keep-awake request"
+file = "scripts/pod.py"
+find = "        keep_awake(False)\n\n\ndef _wait("
+replace = "        pass\n\n\ndef _wait("
+tests = ["tests/test_pod_session.py"]
+
+[[mutation]]
+guard = "Laptop awake"
+bug = "wait does not warn when the laptop is on battery"
+file = "scripts/pod.py"
+find = "    _warn_if_on_battery()\n    keep_awake(True, display=True)"
+replace = "    keep_awake(True, display=True)"
 tests = ["tests/test_pod_session.py"]
 
 [[mutation]]
@@ -468,7 +519,7 @@ guard = "Reachability gate"
 bug = "wait's way out on failure (gate, failed phase, crash loop, timeout) does not tear the pod down"
 file = "scripts/pod.py"
 find = '''    finally:
-        _down(ctx, session)
+        _down_retrying(ctx, session)
     return code'''
 replace = '''    finally:
         pass

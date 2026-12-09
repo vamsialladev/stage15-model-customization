@@ -143,6 +143,7 @@ def cmd_estimate(args: argparse.Namespace, ctx: Context) -> int:
 
 
 def cmd_up(args: argparse.Namespace, ctx: Context) -> int:
+    _warn_if_on_battery()
     if args.task in TASKS_NEEDING_AMENDMENT_002 and not amendment_002_pinned(ctx.root):
         raise rp.Refused(f"task {args.task} needs amendment 002 (image, llama.cpp and training pins) pinned first")
     if args.task == "m5" and args.b_star not in B_ARMS:
@@ -281,13 +282,39 @@ def _start_watchdog(ctx: Context, session: str) -> None:
                          creationflags=flags & ~getattr(subprocess, "CREATE_BREAKAWAY_FROM_JOB", 0))  # fmt: skip
 
 
-def keep_awake(on: bool) -> None:
-    """Hold the laptop awake while a pod bills (Stage 11 D-023). Windows only; elsewhere nothing happens."""
+def keep_awake(on: bool, display: bool = False) -> None:
+    """Hold the laptop awake while a pod bills (Stage 11 D-023). Windows only; elsewhere nothing happens.
+    `display` also keeps the screen on, so an idle screen-off does not start Modern Standby (session 3, 2026-12-09).
+    No request stops a closed lid, the power button or a hibernate on an empty battery."""
     if sys.platform == "win32":
         import ctypes
 
-        es_continuous, es_system_required = 0x80000000, 0x00000001
-        ctypes.windll.kernel32.SetThreadExecutionState(es_continuous | (es_system_required if on else 0))
+        es_continuous, es_system_required, es_display_required = 0x80000000, 0x00000001, 0x00000002
+        flags = (es_system_required | (es_display_required if display else 0)) if on else 0
+        ctypes.windll.kernel32.SetThreadExecutionState(es_continuous | flags)
+
+
+def on_battery() -> bool | None:
+    """True on battery, False on mains power, None when unknown (not Windows, or Windows cannot tell)."""
+    if sys.platform != "win32":
+        return None
+    import ctypes
+
+    class PowerStatus(ctypes.Structure):
+        _fields_ = [("ac_line", ctypes.c_ubyte), ("battery_flag", ctypes.c_ubyte), ("percent", ctypes.c_ubyte),
+                    ("saver", ctypes.c_ubyte), ("life_s", ctypes.c_ulong), ("full_life_s", ctypes.c_ulong)]  # fmt: skip
+
+    status = PowerStatus()
+    if not ctypes.windll.kernel32.GetSystemPowerStatus(ctypes.byref(status)):
+        return None
+    return {0: True, 1: False}.get(status.ac_line)
+
+
+def _warn_if_on_battery() -> None:
+    """Owner, 2026-12-09: session 3 was lost when the laptop, on battery, went to standby and then hibernated."""
+    if on_battery():
+        print("WARNING: the laptop is on battery. Windows can put it to sleep or hibernate it, which stops `wait` "
+              "and the watchdog while the pod bills (session 3, 2026-12-09). Plug it in.", flush=True)  # fmt: skip
 
 
 def cmd_watchdog(args: argparse.Namespace, ctx: Context) -> int:
@@ -326,11 +353,47 @@ def _get(ctx: Context, url: str, token: str, timeout: float = 30) -> bytes | Non
 POD_LOGS = ("info.txt", "setup.log", "pip.log", "job.log", "summary.json")
 LOGS_EVERY_S = 300  # `wait` keeps a masked copy at most 5 minutes old, in case the pod goes (owner decision G)
 WAIT_GONE = 13  # exit code: the pod disappeared while `wait` watched it (the in-pod deadline deleted it)
+# Owner, 2026-12-09 (session 3): `wait` re-raised any runpodctl error but "not found" and left without saving,
+# fetching or tearing down. Now any error is tried again, then `wait` saves, fetches and tears down, with proof.
+CTL_TRIES = 3
+CTL_RETRY_S = 30
+WAIT_CTL_ERROR = 14  # exit code: runpodctl kept failing; logs and results saved, torn down with proof
 
 
 def _pod_gone(exc: Exception) -> bool:
     """runpodctl's answer for a pod that no longer exists (probe-3b: `pod get exit 1: ... pod not found`)."""
-    return "not found" in str(exc).lower()
+    return isinstance(exc, rp.Refused) and "not found" in str(exc).lower()
+
+
+def _ctl_retry(ctx: Context, what: str, call: Callable[[], Any]) -> Any:
+    """Runs a runpodctl call. Any error but "pod not found" (a timeout, the network, a crash) is reported and tried
+    again, CTL_RETRY_S apart, CTL_TRIES times in all; the last error is raised. "Not found" is raised at once."""
+    secrets = [ctx.values.get("S15_POD_TOKEN", ""), ctx.values.get("RUNPOD_API_KEY", "")]
+    for attempt in range(1, CTL_TRIES + 1):
+        try:
+            return call()
+        except Exception as exc:
+            if _pod_gone(exc):
+                raise
+            said = job.redact(f"{type(exc).__name__}: {str(exc)[:200]}", secrets)
+            print(f"{ctx.stamp()} runpodctl {what} failed (try {attempt} of {CTL_TRIES}): {said}", flush=True)
+            if attempt == CTL_TRIES:
+                raise
+            ctx.sleep(CTL_RETRY_S)
+    raise AssertionError("unreachable")  # pragma: no cover
+
+
+def _down_retrying(ctx: Context, session: str) -> int:
+    """`down` with retries. If it still fails, says so loudly and refuses: never a silent exit (owner, 2026-12-09)."""
+    try:
+        return int(_ctl_retry(ctx, "teardown", lambda: _down(ctx, session)))
+    except Exception as exc:  # noqa: BLE001 (any failure here must end in the loud refusal below)
+        record = _read(ctx.record_path(session))
+        raise rp.Refused(
+            f"TEARDOWN NOT PROVEN for {session} ({type(exc).__name__}). Still guarding: the in-pod deadline "
+            f"{record.get('in_pod_deadline_utc')} and the laptop watchdog {record.get('deadline_utc')}. Run "
+            f"`pod.py down --session {session}`, then `pod.py proof`"
+        ) from None
 
 
 def _save_logs(ctx: Context, session: str, record: Mapping[str, Any], quiet: bool = False) -> list[str]:
@@ -439,7 +502,7 @@ def _save_fetch_down(ctx: Context, session: str, record: dict[str, Any], code: i
         except Exception as exc:  # noqa: BLE001
             print(f"no results archive fetched ({type(exc).__name__}: {str(exc)[:120]})", flush=True)
     finally:
-        _down(ctx, session)
+        _down_retrying(ctx, session)
     return code
 
 
@@ -452,6 +515,17 @@ def _unreachable(ctx: Context, session: str, record: dict[str, Any], reason: str
 
 
 def cmd_wait(args: argparse.Namespace, ctx: Context) -> int:
+    """Watches the session. Owner, 2026-12-09 (session 3, lost while the laptop slept): warns on battery and holds
+    the laptop and its screen awake for as long as it runs, released on every way out."""
+    _warn_if_on_battery()
+    keep_awake(True, display=True)
+    try:
+        return _wait(args, ctx)
+    finally:
+        keep_awake(False)
+
+
+def _wait(args: argparse.Namespace, ctx: Context) -> int:
     path = ctx.record_path(args.session)
     record = _read(path)
     token = ctx.values["S15_POD_TOKEN"]
@@ -463,10 +537,12 @@ def cmd_wait(args: argparse.Namespace, ctx: Context) -> int:
     last_saved: datetime | None = None
     for _ in range(max(1, int(args.timeout_s / args.every_s))):
         try:
-            pod = ctx.ctl.get(record["pod"]["id"], ctx.env())
-        except rp.Refused as exc:
-            if not _pod_gone(exc):
-                raise
+            pod = _ctl_retry(ctx, "pod get", lambda: ctx.ctl.get(record["pod"]["id"], ctx.env()))
+        except Exception as exc:  # noqa: BLE001 (owner, 2026-12-09: any runpodctl error, not only Refused)
+            if not _pod_gone(exc):  # a timeout or network error, tried CTL_TRIES times: never read as gone
+                print(f"runpodctl kept failing ({CTL_TRIES} tries): saving logs and results, then tearing down",
+                      flush=True)  # fmt: skip
+                return _save_fetch_down(ctx, args.session, record, WAIT_CTL_ERROR)
             # probe-3b: the pod deleted itself and `wait` crashed here with nothing saved (owner decision G, a)
             when = last_saved.isoformat(timespec="seconds") if last_saved else "never"
             print(f"the pod is gone ({str(exc)[:160]}); logs last saved {when}. Proving the teardown.", flush=True)

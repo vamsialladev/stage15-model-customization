@@ -37,6 +37,14 @@ class Clock:
         self.t += timedelta(seconds=s)
 
 
+@pytest.fixture(autouse=True)
+def no_power_calls(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Tests never ask Windows to hold the laptop awake, nor read its battery; the tests that check those patch in
+    their own recorders."""
+    monkeypatch.setattr(pod, "keep_awake", lambda on, display=False: None)
+    monkeypatch.setattr(pod, "on_battery", lambda: None)
+
+
 @pytest.fixture
 def world(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
     state = tmp_path / "state.json"
@@ -584,18 +592,101 @@ def test_pod_not_found_with_something_left_fails_the_proof(world) -> None:
     assert pod.main(["wait", "--session", "probe-1", "--every-s", "30", "--timeout-s", "600"], ctx) == 8
 
 
-def test_other_refusals_while_waiting_are_not_read_as_gone(world, capsys) -> None:
-    ctx = world[0]
+def test_a_runpodctl_error_that_lasts_is_tried_again_then_saved_fetched_and_torn_down(world, capsys) -> None:
+    """Session 3 (2026-12-09): `pod get` timed out and `wait` left without saving or tearing down. Owner, 2026-12-09:
+    any runpodctl error is tried again; if it lasts, `wait` saves, fetches, tears down with proof; never "gone"."""
+    ctx, clock, read_state, _ = world
     assert up(ctx) == 0
+    served: list[str] = []
+    ctx.http = job_pages(clock, served)
+    tries = {"n": 0}
 
     def get(pod_id, env):
-        raise rp.Refused("runpodctl pod get did not answer within 60 s")
+        tries["n"] += 1
+        raise rp.Refused("runpodctl pod get did not answer within 180 s")
 
     ctx.ctl.get = get
+    t0 = clock.t
+    argv = ["wait", "--session", "probe-1", "--every-s", "30", "--timeout-s", "600"]
+    assert pod.main(argv, ctx) == pod.WAIT_CTL_ERROR
+    out = capsys.readouterr().out
+    assert tries["n"] == pod.CTL_TRIES == 3 and (clock.t - t0).total_seconds() == 2 * pod.CTL_RETRY_S
+    assert "(try 3 of 3)" in out and "the pod is gone" not in out and TOKEN not in out
+    assert "job.log" in served  # the logs were saved before the teardown
+    assert read_state()["pods"] == []  # torn down
+    record = json.loads((ctx.gpu_dir / "probe-1.json").read_text(encoding="utf-8"))
+    assert record["ended_utc"] and "gone_at_wait_utc" not in record
+    proof = json.loads((ctx.gpu_dir / "teardown-proof.jsonl").read_text(encoding="utf-8").splitlines()[-1])
+    assert proof["clean"] and "0 pods, 0 network volumes" in out
+
+
+def test_a_runpodctl_error_that_passes_is_retried_and_wait_goes_on(world, capsys) -> None:
+    ctx, _, read_state, _ = world
+    assert up(ctx) == 0
+    ctx.http = lambda method, url, token, body, timeout: ok(b"phase done; now")
+    real_get, tries = ctx.ctl.get, {"n": 0}
+
+    def get(pod_id, env):
+        tries["n"] += 1
+        if tries["n"] == 1:
+            raise OSError("the network went away")  # not only Refused: any error
+        return real_get(pod_id, env)
+
+    ctx.ctl.get = get
+    assert pod.main(["wait", "--session", "probe-1", "--every-s", "30", "--timeout-s", "600"], ctx) == 0
+    out = capsys.readouterr().out
+    assert "runpodctl pod get failed (try 1 of 3): OSError: the network went away" in out
+    assert read_state()["pods"]  # done: the pod stays for the results, the self-delete test and `down`
+
+
+def test_a_teardown_that_keeps_failing_is_never_silent(world, capsys) -> None:
+    ctx, clock, read_state, _ = world
+    assert up(ctx) == 0
+    ctx.http = job_pages(clock, [])
+
+    def fail(*a, **k):
+        raise rp.Refused("runpodctl pod list did not answer within 180 s")
+
+    ctx.ctl.get = fail
+    ctx.ctl.pods = fail
     assert pod.main(["wait", "--session", "probe-1", "--every-s", "30", "--timeout-s", "600"], ctx) == 2
     out = capsys.readouterr().out
-    assert "REFUSED: runpodctl pod get did not answer" in out and "the pod is gone" not in out
-    assert world[2]()["pods"]  # not deleted on a guess: the watchdog and `down` remain
+    assert "REFUSED: TEARDOWN NOT PROVEN for probe-1" in out and "pod.py down --session probe-1" in out
+    assert "runpodctl teardown failed (try 3 of 3)" in out and read_state()["pods"]  # still up: said so loudly
+
+
+def test_wait_holds_the_laptop_and_screen_awake_and_warns_on_battery(world, monkeypatch, capsys) -> None:
+    """Session 3: the laptop, on battery, went to Modern Standby, then hibernated (verification row 87)."""
+    ctx, _, _, _ = world
+    assert up(ctx) == 0
+    calls: list[tuple[bool, bool]] = []
+    monkeypatch.setattr(pod, "keep_awake", lambda on, display=False: calls.append((on, display)))
+    monkeypatch.setattr(pod, "on_battery", lambda: True)
+    ctx.http = lambda method, url, token, body, timeout: ok(b"phase done; now")
+    assert pod.main(["wait", "--session", "probe-1", "--every-s", "30", "--timeout-s", "600"], ctx) == 0
+    assert calls == [(True, True), (False, False)]
+    assert "WARNING: the laptop is on battery" in capsys.readouterr().out
+    calls.clear()
+
+    def boom(pod_id, env):
+        raise KeyboardInterrupt  # any way out releases the request
+
+    ctx.ctl.get = boom
+    with pytest.raises(KeyboardInterrupt):
+        pod.main(["wait", "--session", "probe-1", "--every-s", "30", "--timeout-s", "600"], ctx)
+    assert calls == [(True, True), (False, False)]
+    capsys.readouterr()
+    monkeypatch.setattr(pod, "on_battery", lambda: False)  # on mains power: no warning
+    ctx.ctl.get = lambda pod_id, env: {"id": pod_id, "uptimeSeconds": 60}
+    assert pod.main(["wait", "--session", "probe-1", "--every-s", "30", "--timeout-s", "600"], ctx) == 0
+    assert "on battery" not in capsys.readouterr().out
+
+
+def test_up_warns_on_battery(world, monkeypatch, capsys) -> None:
+    ctx, _, _, _ = world
+    monkeypatch.setattr(pod, "on_battery", lambda: True)
+    assert up(ctx) == 0
+    assert "WARNING: the laptop is on battery" in capsys.readouterr().out
 
 
 def test_down_survives_the_pod_deleting_itself_meanwhile(world, capsys) -> None:

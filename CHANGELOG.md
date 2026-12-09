@@ -82,6 +82,10 @@ All notable changes to this project are documented here. The format follows
 - Watchdog start gate (ADR 0020, owner decision J): the laptop watchdog writes a flushed "started" line first and an
   "alive" line every 30 minutes; `pod.py up` creates no pod unless that "started" line appears within 30 s, and
   closes the session record if it does not. Three tests, three more planted bugs (82 in all).
+- `wait` survives runpodctl errors and laptop sleep (ADR 0021, owner, 2026-12-09): any runpodctl error is tried
+  again (3 tries, 30 s apart); if it lasts, `wait` saves logs, fetches adapters and results, then tears down with
+  proof (exit 14); a teardown that keeps failing refuses loudly ("TEARDOWN NOT PROVEN"). `wait` holds the laptop
+  and screen awake while it runs, and `wait` and `up` warn on battery. 5 tests, 6 new planted bugs (88 in all).
 - M4 session 3 record: lost. The laptop slept, then hibernated, while it ran (verification rows 86–88). 0 pods,
   0 volumes after; $7.3528 charged in the ledger until RunPod's bill is checked (handoff decision L).
 
