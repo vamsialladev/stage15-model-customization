@@ -8,15 +8,17 @@
     .venv\\Scripts\\python.exe scripts\\pod.py selfdelete-test --session probe-1   # probe: test the in-pod deadline
     .venv\\Scripts\\python.exe scripts\\pod.py down --session probe-1
     .venv\\Scripts\\python.exe scripts\\pod.py proof
-    # M5 only: send M4's adapters to the pod (checked there against M4's recorded SHA-256)
+    # by hand only if `wait` says "PUSH INPUTS NOW": `up` pushes a session's inputs itself (owner decision M)
     .venv\\Scripts\\python.exe scripts\\pod.py push --session m5-1 --file results\\m4\\adapters\\c13.tgz
 
 `up` refuses unless the preflight is READY; the task is allowed (m4 and m5 need amendment 002 pinned); the commit is
 on the public main branch; no other Stage 15 pod exists; and the GPU spend so far, plus sessions still up, plus this
 session's worst case (listed Secure Cloud price x maximum hours) fits the $20 cap. It then checks the pod is Secure
 Cloud (deleting it if it cannot show that) and starts a detached watchdog that keeps the laptop awake and deletes the
-pod at the deadline whatever happens. `down` deletes by id and by name, writes the session's estimated cost to the
-spend ledger and saves a teardown proof (`pod list --all` and `network-volume list`: both must be empty).
+pod at the deadline whatever happens. For a session with an inputs step (m4s3, m5), `up` first checks every recorded
+adapter on the laptop against its SHA-256, and after the create waits for the pod and pushes them all (owner
+decision M). `down` deletes by id and by name, writes the session's estimated cost to the spend ledger and saves a
+teardown proof (`pod list --all` and `network-volume list`: both must be empty).
 
 Keys come from `.env` and reach `runpodctl` through its environment only; raw `runpodctl` output is never printed or
 stored. No GPU session runs until the owner approves it and sets a new RunPod key.
@@ -148,11 +150,13 @@ def cmd_up(args: argparse.Namespace, ctx: Context) -> int:
         raise rp.Refused(f"task {args.task} needs amendment 002 (image, llama.cpp and training pins) pinned first")
     if args.task == "m5" and args.b_star not in B_ARMS:
         raise rp.Refused("m5 needs --b-star B0 or B5, chosen on dev")
+    inputs: dict[str, Path] = {}
     if _takes_inputs(args.task, args.b_star):
         missing = sorted(f"c{s}.tgz" for s in st.SEEDS if f"c{s}.tgz" not in _adapter_record(ctx))
         if missing:
             raise rp.Refused(f"task {args.task} needs every adapter's SHA-256 in {ADAPTER_RECORD.as_posix()} on main "
                              f"first; missing {missing}")  # fmt: skip
+        inputs = _local_inputs(ctx)  # before anything is created: every file here and matching its record
     if not commit_on_main(ctx.root, args.commit):
         raise rp.Refused(f"commit {args.commit[:12]} is not on the public main branch: the pod could not clone it")
     path = ctx.record_path(args.session)
@@ -214,7 +218,77 @@ def cmd_up(args: argparse.Namespace, ctx: Context) -> int:
     _write(path, record)
     print(f"up {args.session}: pod {record['pod'].get('id')} ({args.gpu}, Secure Cloud, ${price:.2f}/h)")
     print(f"in-pod deadline {record['in_pod_deadline_utc']}; laptop watchdog {record['deadline_utc']}; "
-          f"worst case ${worst:.2f}")  # fmt: skip
+          f"worst case ${worst:.2f}", flush=True)  # fmt: skip
+    if inputs:  # owner decision M (2026-12-09): no manual step between `up` and `wait`
+        return _push_inputs_when_up(ctx, args.session, record, inputs)
+    return 0
+
+
+# Owner decision M (2026-12-09): the session 3 re-run failed because its adapters were never pushed by hand. `up`
+# now waits for the pod and pushes them itself; `wait` says "PUSH INPUTS NOW" and fails loudly if any is missing.
+UP_POLL_S = 10
+PUSH_TRIES = 3
+UP_INPUTS_NOT_PUSHED = 16  # exit code: `up` could not push the inputs; logs saved, torn down with proof
+INPUTS_MISSING_AFTER_S = 300
+WAIT_INPUTS_MISSING = 15  # exit code: the pod's inputs step waited 5 minutes for inputs never pushed; torn down
+
+
+def _local_inputs(ctx: Context) -> dict[str, Path]:
+    """Every recorded adapter, here on the laptop and matching its recorded SHA-256; refuses otherwise ($0: nothing
+    has been created yet)."""
+    files: dict[str, Path] = {}
+    for name, digest in sorted(_adapter_record(ctx).items()):
+        path = ctx.root / ADAPTER_DIR / name
+        if not path.is_file():
+            raise rp.Refused(f"input {name} is not in {ADAPTER_DIR.as_posix()}/: nothing created")
+        if _sha256(path) != digest:
+            raise rp.Refused(f"input {name} does not match the SHA-256 recorded when it was fetched: nothing created")
+        files[name] = path
+    return files
+
+
+def _push_one(ctx: Context, record: Mapping[str, Any], name: str, body: bytes) -> podhttp.Reply | None:
+    return ctx.http("PUT", f"{record['base_url']}/in/{name}", ctx.values["S15_POD_TOKEN"], body, 900)
+
+
+def _push_inputs_when_up(ctx: Context, session: str, record: dict[str, Any], inputs: Mapping[str, Path]) -> int:
+    """Waits until the pod answers, then pushes every input (checked again just before sending), each tried
+    PUSH_TRIES times. If the pod never answers or a push keeps failing: logs saved, torn down with proof, loud exit."""
+    created = datetime.fromisoformat(record["create_started_utc"])
+    token = ctx.values["S15_POD_TOKEN"]
+    while True:
+        reply = ctx.http("GET", f"{record['base_url']}/status", token, None, 30)
+        if reply is not None and reply.status == 200:
+            break
+        if ctx.now() - created > timedelta(seconds=BOOT_WITHIN_S + REACH_AFTER_BOOT_S):
+            print(f"INPUTS NOT PUSHED: the pod did not answer within {BOOT_WITHIN_S + REACH_AFTER_BOOT_S} s of the "
+                  "create", flush=True)  # fmt: skip
+            return _unreachable(ctx, session, record, "no answer before the inputs could be pushed", _code(reply),
+                                UP_INPUTS_NOT_PUSHED)  # fmt: skip
+        ctx.sleep(UP_POLL_S)
+    print(f"{ctx.stamp()} the pod answers: pushing {len(inputs)} inputs", flush=True)
+    known = _adapter_record(ctx)
+    for name, path in sorted(inputs.items()):
+        body = path.read_bytes()
+        if hashlib.sha256(body).hexdigest() != known[name]:  # checked again here, and on the pod (decision H, b)
+            print(f"INPUTS NOT PUSHED: {name} changed on the laptop since the check; tearing down", flush=True)
+            return _save_fetch_down(ctx, session, record, UP_INPUTS_NOT_PUSHED)
+        reply = None
+        for attempt in range(1, PUSH_TRIES + 1):
+            reply = _push_one(ctx, record, name, body)
+            if reply is not None and reply.status == 201:
+                break
+            print(f"{ctx.stamp()} push {name} answered {_code(reply)} (try {attempt} of {PUSH_TRIES})", flush=True)
+            if attempt < PUSH_TRIES:
+                ctx.sleep(CTL_RETRY_S)
+        if reply is None or reply.status != 201:
+            print(f"INPUTS NOT PUSHED: {name} failed {PUSH_TRIES} times; saving logs, then tearing down", flush=True)
+            return _save_fetch_down(ctx, session, record, UP_INPUTS_NOT_PUSHED)
+        record.setdefault("inputs_pushed", {})[name] = {"sha256": known[name], "bytes": len(body),
+                                                        "at_utc": ctx.stamp()}  # fmt: skip
+        _write(ctx.record_path(session), record)
+        print(f"{ctx.stamp()} pushed {name} ({len(body)} bytes, SHA-256 {known[name][:12]})", flush=True)
+    print(f"all {len(inputs)} inputs pushed; now run: pod.py wait --session {session}", flush=True)
     return 0
 
 
@@ -486,6 +560,23 @@ def _fetch_adapters(ctx: Context, session: str, record: dict[str, Any]) -> list[
     return got
 
 
+def _current_step(ctx: Context, record: Mapping[str, Any]) -> str:
+    """The step the job is in, from its live summary.json ("" while it has none, or if it cannot be read)."""
+    try:
+        raw = _get(ctx, f"{record['base_url']}/summary.json", ctx.values["S15_POD_TOKEN"])
+        return str(((json.loads(raw) if raw else {}).get("current") or {}).get("step") or "")
+    except (ValueError, AttributeError):
+        return ""
+
+
+def _inputs_not_pushed(ctx: Context, session: str, record: dict[str, Any]) -> list[str]:
+    """Recorded adapters the pod expects that the session record on disk does not show as pushed (read from disk,
+    so a `push` run by hand while `wait` runs counts, and is kept when `wait` writes the record)."""
+    pushed = _read(ctx.record_path(session)).get("inputs_pushed") or {}
+    record["inputs_pushed"] = {**(record.get("inputs_pushed") or {}), **pushed}
+    return [n for n in sorted(_adapter_record(ctx)) if n not in record["inputs_pushed"]]
+
+
 def _missing_adapters(record: Mapping[str, Any]) -> list[str]:
     """Adapters this session trains that have not reached the laptop."""
     done = set((record.get("adapters_fetched") or {}).keys())
@@ -535,6 +626,8 @@ def _wait(args: argparse.Namespace, ctx: Context) -> int:
     booted: datetime | None = None
     reached = False
     last_saved: datetime | None = None
+    watch_inputs = _takes_inputs(record["task"], record.get("b_star", ""))
+    inputs_waiting_since: datetime | None = None
     for _ in range(max(1, int(args.timeout_s / args.every_s))):
         try:
             pod = _ctl_retry(ctx, "pod get", lambda: ctx.ctl.get(record["pod"]["id"], ctx.env()))
@@ -577,6 +670,24 @@ def _wait(args: argparse.Namespace, ctx: Context) -> int:
         print(f"{ctx.stamp()} uptime {uptimes[-1]} s; phase {shown}", flush=True)
         if reached and state not in ("failed", "deadline"):  # those two fetch on their way out, below
             _fetch_adapters(ctx, args.session, record)  # each adapter as soon as it is packed (decision H, b)
+        if watch_inputs and reached and state == "job":
+            step = _current_step(ctx, record)
+            if step == "inputs":
+                missing = _inputs_not_pushed(ctx, args.session, record)
+                if missing:
+                    inputs_waiting_since = inputs_waiting_since or ctx.now()
+                    waited = round((ctx.now() - inputs_waiting_since).total_seconds())
+                    print(
+                        f"PUSH INPUTS NOW: the pod's inputs step is waiting for {missing} ({waited} s); "
+                        f"pod.py push --session {args.session} --file {ADAPTER_DIR.as_posix()}/<name>",
+                        flush=True,
+                    )
+                    if waited >= INPUTS_MISSING_AFTER_S:
+                        print(f"INPUTS MISSING after {INPUTS_MISSING_AFTER_S} s: {missing}. Saving logs and "
+                              "results, then tearing down", flush=True)  # fmt: skip
+                        return _save_fetch_down(ctx, args.session, record, WAIT_INPUTS_MISSING)
+            elif step:  # past the inputs step: nothing more to watch
+                watch_inputs = False
         if (
             reached
             and state not in ("done", "failed", "deadline")
@@ -647,9 +758,11 @@ def cmd_push(args: argparse.Namespace, ctx: Context) -> int:
     body = args.file.read_bytes()
     if hashlib.sha256(body).hexdigest() != known[name]:  # checked here and again on the pod (decision H, b)
         raise rp.Refused(f"{name} does not match the SHA-256 recorded when it was fetched; not sent")
-    reply = ctx.http("PUT", f"{record['base_url']}/in/{name}", ctx.values["S15_POD_TOKEN"], body, 900)
+    reply = _push_one(ctx, record, name, body)
     if reply is None or reply.status != 201:
         raise rp.Refused(f"upload of {name} answered {_code(reply)}")
+    record.setdefault("inputs_pushed", {})[name] = {"sha256": known[name], "bytes": len(body), "at_utc": ctx.stamp()}
+    _write(ctx.record_path(args.session), record)
     print(f"pushed {name} ({len(body)} bytes)")
     return 0
 

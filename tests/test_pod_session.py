@@ -186,10 +186,99 @@ def record_adapters(ctx: pod.Context, digests: dict[str, str] | None = None) -> 
     return digests
 
 
-def test_m5_needs_b_star(world) -> None:
-    ctx, _, _, _ = world
+INPUT_FILES = {f"c{s}.tgz": f"adapter c{s} ".encode() * 400 for s in (13, 42, 1234)}
+
+
+def keep_adapters(ctx: pod.Context) -> dict[str, str]:
+    """The three trained adapters on the laptop, recorded with their real SHA-256 (as sessions 1, 2a and 2b left
+    them)."""
+    folder = ctx.root / pod.ADAPTER_DIR
+    folder.mkdir(parents=True, exist_ok=True)
+    for name, body in INPUT_FILES.items():
+        (folder / name).write_bytes(body)
+    return record_adapters(ctx, {n: hashlib.sha256(b).hexdigest() for n, b in INPUT_FILES.items()})
+
+
+class FakePod:
+    """The pod's side of a session with an inputs step, in process and on the test clock ($0, no network). It
+    answers nothing until it has booted; then it serves `status`, the live `summary.json` and the logs, takes
+    `PUT /in/<name>` at any time (as the real server does), runs the data step, then the inputs step (the real job's
+    check, `steps.check_inputs`, on the files it received, and the real job's 1-hour wait), then the work, then
+    serves `results.tgz`."""
+
+    def __init__(self, clock: Clock, inbox: Path, boot_s: float = 60, work_s: float = 1800) -> None:
+        self.clock, self.inbox, self.boot_s, self.work_s = clock, inbox, boot_s, work_s
+        self.t0 = clock.now()
+        self.step: str | None = "data"
+        self.since = clock.now()
+        self.done: list[str] = []
+        self.phase = "job"
+        self.calls: list[tuple[str, str]] = []
+        self.put_ok = True
+        self.all_in_at: datetime | None = None
+        self.summary_reads_in_inputs = 0
+
+    def _next(self, step: str | None) -> None:
+        self.done.append(str(self.step))
+        self.step, self.since = step, self.clock.now()
+
+    def _advance(self, expected: dict[str, str]) -> None:
+        held = (self.clock.now() - self.since).total_seconds()
+        if self.phase != "job":
+            return
+        if self.step == "data" and held >= 25:
+            self._next("inputs")
+        elif self.step == "inputs":
+            if all((self.inbox / n).exists() for n in expected):
+                self.all_in_at = self.all_in_at or self.clock.now()
+                if (self.clock.now() - self.all_in_at).total_seconds() < 10:
+                    return  # the real job looks every 10 s
+                try:
+                    pod.st.check_inputs(self.inbox, expected)
+                except ValueError:
+                    self.phase = "failed"
+                    return
+                self._next("eval")
+            elif held >= 3600:
+                self.phase = "failed"  # the real job: "input ... was not uploaded"
+        elif self.step == "eval" and held >= self.work_s:
+            self._next(None)
+            self.phase = "done"
+
+    def http(self, ctx: pod.Context):
+        def handler(method, url, token, body, timeout):
+            name = url.rsplit("/", 1)[-1]
+            self.calls.append((method, name))
+            assert token == TOKEN
+            if (self.clock.now() - self.t0).total_seconds() < self.boot_s:
+                return None
+            if method == "PUT":
+                if not self.put_ok:
+                    return ok(b"", 500)
+                self.inbox.mkdir(parents=True, exist_ok=True)
+                (self.inbox / name).write_bytes(body)
+                return ok(status=201)
+            self._advance(pod._adapter_record(ctx))
+            if name == "status":
+                return ok(f"phase {self.phase}; now".encode())
+            if name == "summary.json":
+                current = {"step": self.step} if self.step else None
+                return ok(json.dumps({"current": current, "steps": [{"step": s} for s in self.done],
+                                      "adapters": {}}).encode())  # fmt: skip
+            if name == "results.tgz":
+                return ok(tgz({"m4s3.json": b'{"steps": "done"}'})) if self.phase == "done" else ok(b"")
+            if name in pod.POD_LOGS:
+                return ok(f"{name} at {self.clock.now().isoformat()}\n".encode())
+            return ok(b"", 404)
+
+        return handler
+
+
+def test_m5_needs_b_star(world, tmp_path: Path) -> None:
+    ctx, clock, _, _ = world
     pin_amendment_002(ctx)
-    record_adapters(ctx)
+    keep_adapters(ctx)
+    ctx.http = FakePod(clock, tmp_path / "inbox").http(ctx)
     assert up(ctx, task="m5", session="m5-1") == 2
     assert up(ctx, "--b-star", "B5", task="m5", session="m5-1") == 0
 
@@ -729,10 +818,11 @@ def test_safe_extract_refuses_escapes_and_links(tmp_path: Path) -> None:
         pod.safe_extract(tgz({}, link="link"), tmp_path / "c")
 
 
-def test_heldout_answers_go_to_the_private_store(world) -> None:
-    ctx, _, _, _ = world
+def test_heldout_answers_go_to_the_private_store(world, tmp_path: Path) -> None:
+    ctx, clock, _, _ = world
     pin_amendment_002(ctx)
-    record_adapters(ctx)
+    keep_adapters(ctx)
+    ctx.http = FakePod(clock, tmp_path / "inbox").http(ctx)
     assert up(ctx, "--b-star", "B5", task="m5", session="m5-1") == 0
     ctx.http = lambda method, url, token, body, timeout: ok(tgz({"m5.json": b"{}"}))
     assert pod.main(["fetch", "--session", "m5-1"], ctx) == 0
@@ -859,23 +949,170 @@ def test_a_probe_or_eval_session_fetches_no_adapter(world) -> None:
 
 
 def test_session_three_needs_every_adapter_recorded_and_push_checks_the_hash(world, tmp_path: Path) -> None:
-    ctx, _, _, _ = world
+    ctx, clock, _, _ = world
     pin_amendment_002(ctx)
     record_adapters(ctx, {"c13.tgz": hashlib.sha256(ADAPTER).hexdigest()})
     assert up(ctx, task="m4s3", session="m4s3-1") == 2  # c42 and c1234 are not recorded yet
-    digests = record_adapters(ctx, {"c13.tgz": hashlib.sha256(ADAPTER).hexdigest(), "c42.tgz": "2" * 64,
-                                    "c1234.tgz": "3" * 64})  # fmt: skip
+    keep_adapters(ctx)
+    ctx.http = FakePod(clock, tmp_path / "inbox").http(ctx)
     assert up(ctx, task="m4s3", session="m4s3-1") == 0
     sent: list[tuple[str, bytes]] = []
     ctx.http = lambda method, url, token, body, timeout: sent.append((url.rsplit("/", 1)[-1], body)) or ok(status=201)
     good, bad, other = tmp_path / "c13.tgz", tmp_path / "x" / "c42.tgz", tmp_path / "c7.tgz"
-    good.write_bytes(ADAPTER)
+    good.write_bytes(INPUT_FILES["c13.tgz"])
     bad.parent.mkdir()
     bad.write_bytes(b"not the recorded adapter")
     other.write_bytes(ADAPTER)
     assert pod.main(["push", "--session", "m4s3-1", "--file", str(good)], ctx) == 0
     assert pod.main(["push", "--session", "m4s3-1", "--file", str(bad)], ctx) == 2  # hash differs: not sent
     assert pod.main(["push", "--session", "m4s3-1", "--file", str(other)], ctx) == 2  # not recorded: not sent
-    assert sent == [("c13.tgz", ADAPTER)] and digests["c13.tgz"] == hashlib.sha256(ADAPTER).hexdigest()
+    assert sent == [("c13.tgz", INPUT_FILES["c13.tgz"])]
     for task in ("m4s1", "m4s2a", "m4s2b"):
         assert not pod._takes_inputs(task) and pod._takes_inputs("m4s3") and pod._takes_inputs("m5", "B5")
+
+
+# ---------- owner decision M (2026-12-09): `up` pushes the inputs itself; `wait` says so loudly if any is missing ----
+
+
+def session_three(ctx: pod.Context, clock: Clock, tmp_path: Path, **kw: float) -> FakePod:
+    pin_amendment_002(ctx)
+    keep_adapters(ctx)
+    fake = FakePod(clock, tmp_path / "inbox", **kw)
+    ctx.http = fake.http(ctx)
+    return fake
+
+
+def calls_of(read_state) -> list[list[str]]:
+    return [c["argv"][:2] for c in read_state().get("calls", [])]
+
+
+def test_up_refuses_before_any_create_if_an_input_is_missing_or_changed(world, tmp_path: Path, capsys) -> None:
+    ctx, clock, read_state, _ = world
+    session_three(ctx, clock, tmp_path)
+    folder = ctx.root / pod.ADAPTER_DIR
+    (folder / "c42.tgz").unlink()
+    assert up(ctx, task="m4s3", session="m4s3-1") == 2
+    assert "input c42.tgz is not in" in capsys.readouterr().out
+    (folder / "c42.tgz").write_bytes(b"a different adapter")
+    assert up(ctx, task="m4s3", session="m4s3-1") == 2
+    assert "does not match the SHA-256" in capsys.readouterr().out
+    assert ["pod", "create"] not in calls_of(read_state) and read_state()["pods"] == []
+    assert not (ctx.gpu_dir / "m4s3-1.json").exists()  # nothing created, nothing recorded
+
+
+def test_up_waits_for_the_pod_then_pushes_every_input(world, tmp_path: Path, capsys) -> None:
+    ctx, clock, read_state, _ = world
+    fake = session_three(ctx, clock, tmp_path, boot_s=95)
+    start = clock.now()
+    assert up(ctx, task="m4s3", session="m4s3-1") == 0
+    assert (clock.now() - start).total_seconds() >= 95  # it waited for the pod to answer
+    assert {p.name: p.read_bytes() for p in (tmp_path / "inbox").iterdir()} == INPUT_FILES
+    record = json.loads((ctx.gpu_dir / "m4s3-1.json").read_text(encoding="utf-8"))
+    digests = json.loads((ctx.root / pod.ADAPTER_RECORD).read_text(encoding="utf-8"))
+    assert {n: v["sha256"] for n, v in record["inputs_pushed"].items()} == digests
+    assert [c for c in fake.calls if c[0] == "PUT"] == [("PUT", n) for n in sorted(INPUT_FILES)]
+    out = capsys.readouterr().out
+    assert out.count("pushed c") == 3 and "all 3 inputs pushed" in out and TOKEN not in out
+    assert read_state()["pods"]  # up leaves the pod running for `wait`
+
+
+def test_up_tears_down_when_a_push_keeps_failing(world, tmp_path: Path, capsys) -> None:
+    ctx, clock, read_state, _ = world
+    fake = session_three(ctx, clock, tmp_path)
+    fake.put_ok = False
+    assert up(ctx, task="m4s3", session="m4s3-1") == pod.UP_INPUTS_NOT_PUSHED
+    out = capsys.readouterr().out
+    assert f"(try {pod.PUSH_TRIES} of {pod.PUSH_TRIES})" in out and "INPUTS NOT PUSHED: c1234.tgz" in out
+    assert [c for c in fake.calls if c[0] == "PUT"] == [("PUT", "c1234.tgz")] * pod.PUSH_TRIES
+    assert read_state()["pods"] == [] and "job.log" in [c[1] for c in fake.calls]  # logs saved, then torn down
+    proof = json.loads((ctx.gpu_dir / "teardown-proof.jsonl").read_text(encoding="utf-8").splitlines()[-1])
+    assert proof["clean"]
+
+
+def test_up_tears_down_when_the_pod_never_answers(world, tmp_path: Path, capsys) -> None:
+    ctx, clock, read_state, _ = world
+    session_three(ctx, clock, tmp_path, boot_s=10**6)
+    start = clock.now()
+    assert up(ctx, task="m4s3", session="m4s3-1") == pod.UP_INPUTS_NOT_PUSHED
+    assert (clock.now() - start).total_seconds() >= pod.BOOT_WITHIN_S + pod.REACH_AFTER_BOOT_S
+    assert "INPUTS NOT PUSHED: the pod did not answer" in capsys.readouterr().out
+    assert read_state()["pods"] == []
+
+
+def test_wait_says_push_inputs_now_and_fails_loudly_after_five_minutes(world, tmp_path: Path, monkeypatch,
+                                                                     capsys) -> None:  # fmt: skip
+    """The session 3 re-run (2026-12-09): the inputs were never pushed and the pod waited an hour."""
+    ctx, clock, read_state, _ = world
+    fake = session_three(ctx, clock, tmp_path)
+    monkeypatch.setattr(pod, "_push_inputs_when_up", lambda ctx, session, record, inputs: 0)  # the old, manual way
+    assert up(ctx, task="m4s3", session="m4s3-1") == 0
+    clock.sleep(60)
+    argv = ["wait", "--session", "m4s3-1", "--every-s", "30", "--timeout-s", "7200"]
+    assert pod.main(argv, ctx) == pod.WAIT_INPUTS_MISSING
+    out = capsys.readouterr().out
+    lines = [ln for ln in out.splitlines() if ln.startswith("PUSH INPUTS NOW")]
+    assert lines and "c1234.tgz" in lines[0] and "pod.py push --session m4s3-1" in lines[0]
+    assert f"INPUTS MISSING after {pod.INPUTS_MISSING_AFTER_S} s" in out
+    assert fake.phase == "job" and fake.step == "inputs"  # caught 5 minutes in, not after the pod's hour
+    assert read_state()["pods"] == []
+    proof = json.loads((ctx.gpu_dir / "teardown-proof.jsonl").read_text(encoding="utf-8").splitlines()[-1])
+    assert proof["clean"]
+
+
+def test_a_push_by_hand_while_waiting_counts(world, tmp_path: Path, monkeypatch, capsys) -> None:
+    ctx, clock, read_state, _ = world
+    fake = session_three(ctx, clock, tmp_path, work_s=60)
+    monkeypatch.setattr(pod, "_push_inputs_when_up", lambda ctx, session, record, inputs: 0)
+    assert up(ctx, task="m4s3", session="m4s3-1") == 0
+    clock.sleep(60)
+    inner = fake.http(ctx)
+    hand = {"done": False}
+
+    def http(method, url, token, body, timeout):
+        if url.endswith("/summary.json") and fake.step == "inputs":
+            fake.summary_reads_in_inputs += 1
+        # at the next poll after "PUSH INPUTS NOW" (the status request comes first), someone pushes by hand elsewhere;
+        # the pod looks every 10 s, so `wait` still sees the inputs step at that poll and must read the record on disk
+        if url.endswith("/status") and fake.summary_reads_in_inputs and not fake.all_in_at and not hand["done"]:
+            hand["done"] = True
+            for name in sorted(INPUT_FILES):
+                path = ctx.root / pod.ADAPTER_DIR / name
+                assert pod.main(["push", "--session", "m4s3-1", "--file", str(path)], ctx) == 0
+        return inner(method, url, token, body, timeout)
+
+    ctx.http = http
+    assert pod.main(["wait", "--session", "m4s3-1", "--every-s", "30", "--timeout-s", "3600"], ctx) == 0
+    assert fake.phase == "done" and fake.done == ["data", "inputs", "eval"]
+    out = capsys.readouterr().out
+    assert out.count("PUSH INPUTS NOW") == 1  # the hand pushes were seen at the next look, from the record on disk
+    assert "INPUTS MISSING" not in out
+    record = json.loads((ctx.gpu_dir / "m4s3-1.json").read_text(encoding="utf-8"))
+    assert sorted(record["inputs_pushed"]) == sorted(INPUT_FILES)
+    assert pod.main(["down", "--session", "m4s3-1"], ctx) == 0 and read_state()["pods"] == []
+
+
+def test_rehearsal_session_three_end_to_end_with_no_manual_step(world, tmp_path: Path, capsys) -> None:
+    """Owner decision M (2): the whole flow, `up` -> inputs -> `wait` -> `fetch` -> `down` -> `proof`, against the
+    fake runpodctl (a real subprocess) and a fake pod, with only the commands a session runs. No `push` by hand."""
+    ctx, clock, read_state, _ = world
+    fake = session_three(ctx, clock, tmp_path, boot_s=26, work_s=3000)
+    assert up(ctx, task="m4s3", session="m4s3-1") == 0
+    assert pod.main(["wait", "--session", "m4s3-1", "--every-s", "30", "--timeout-s", "9000"], ctx) == 0
+    assert pod.main(["fetch", "--session", "m4s3-1"], ctx) == 0
+    assert pod.main(["down", "--session", "m4s3-1"], ctx) == 0
+    assert pod.main(["proof"], ctx) == 0
+    # the pod got every input, byte for byte, and its own check passed; the job ran to the end
+    assert {p.name: p.read_bytes() for p in (tmp_path / "inbox").iterdir()} == INPUT_FILES
+    assert fake.done == ["data", "inputs", "eval"] and fake.phase == "done"
+    puts = [i for i, c in enumerate(fake.calls) if c[0] == "PUT"]
+    first_summary = fake.calls.index(("GET", "summary.json"))
+    assert len(puts) == 3 and max(puts) < first_summary  # pushed once each, by `up`, before `wait` began
+    assert json.loads((ctx.root / "results" / "pod" / "m4s3-1" / "m4s3.json").read_text(encoding="utf-8"))
+    assert read_state()["pods"] == [] and read_state()["volumes"] == []
+    assert calls_of(read_state).count(["pod", "create"]) == 1
+    entries = Ledger(ctx.root / LEDGER_RELPATH).entries()
+    assert [e.step for e in entries] == ["m4s3-1"]
+    out = capsys.readouterr().out
+    assert "PUSH INPUTS NOW" not in out and "INPUTS MISSING" not in out and "WARNING" not in out
+    assert TOKEN not in out and KEY not in out and TOKEN not in all_written_text(ctx.root)
+    print(out)  # the rehearsal's transcript (`pytest -rP` shows it; kept in the verification log's evidence)
