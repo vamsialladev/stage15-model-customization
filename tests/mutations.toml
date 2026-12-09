@@ -769,6 +769,104 @@ find = "    bad = set(a) & FORBIDDEN"
 replace = "    bad = set()"
 tests = ["tests/test_eval_scripts.py"]
 
+# --- Inputs pushed by `up`, missing inputs loud in `wait` (owner decision M, 2026-12-09) -----------------------------
+
+[[mutation]]
+guard = "Inputs pushed by up"
+bug = "up never pushes the inputs, leaving a manual step (the session 3 re-run, 2026-12-09)"
+file = "scripts/pod.py"
+find = "        return _push_inputs_when_up(ctx, args.session, record, inputs)"
+replace = "        return 0"
+tests = ["tests/test_pod_session.py"]
+
+[[mutation]]
+guard = "Inputs pushed by up"
+bug = "up creates the pod without checking the inputs on the laptop first"
+file = "scripts/pod.py"
+find = "        inputs = _local_inputs(ctx)  # before anything is created"
+replace = "        inputs = {n: ctx.root / ADAPTER_DIR / n for n in _adapter_record(ctx)}  # before anything is created"
+tests = ["tests/test_pod_session.py"]
+
+[[mutation]]
+guard = "Inputs pushed by up"
+bug = "up pushes before the pod answers"
+file = "scripts/pod.py"
+find = '''        if reply is not None and reply.status == 200:
+            break
+        if ctx.now() - created > timedelta(seconds=BOOT_WITHIN_S + REACH_AFTER_BOOT_S):'''
+replace = '''        if True:
+            break
+        if ctx.now() - created > timedelta(seconds=BOOT_WITHIN_S + REACH_AFTER_BOOT_S):'''
+tests = ["tests/test_pod_session.py"]
+
+[[mutation]]
+guard = "Inputs pushed by up"
+bug = "A failed push is not tried again"
+file = "scripts/pod.py"
+find = "        for attempt in range(1, PUSH_TRIES + 1):"
+replace = "        for attempt in range(1, 2):"
+tests = ["tests/test_pod_session.py"]
+
+[[mutation]]
+guard = "Inputs pushed by up"
+bug = "A push that keeps failing leaves the pod running"
+file = "scripts/pod.py"
+find = '''times; saving logs, then tearing down", flush=True)
+            return _save_fetch_down(ctx, session, record, UP_INPUTS_NOT_PUSHED)'''
+replace = '''times; saving logs, then tearing down", flush=True)
+            return UP_INPUTS_NOT_PUSHED'''
+tests = ["tests/test_pod_session.py"]
+
+[[mutation]]
+guard = "Inputs pushed by up"
+bug = "The inputs up pushed are not written to the session record"
+file = "scripts/pod.py"
+find = '''                                                        "at_utc": ctx.stamp()}  # fmt: skip
+        _write(ctx.record_path(session), record)'''
+replace = '''                                                        "at_utc": ctx.stamp()}  # fmt: skip'''
+tests = ["tests/test_pod_session.py"]
+
+[[mutation]]
+guard = "Missing inputs loud in wait"
+bug = "wait never looks at the pod's inputs step, so it never says PUSH INPUTS NOW"
+file = "scripts/pod.py"
+find = '''            if step == "inputs":'''
+replace = '''            if False:'''
+tests = ["tests/test_pod_session.py"]
+
+[[mutation]]
+guard = "Missing inputs loud in wait"
+bug = "wait lets the pod wait its whole hour for inputs never pushed"
+file = "scripts/pod.py"
+find = "                    if waited >= INPUTS_MISSING_AFTER_S:"
+replace = "                    if False:"
+tests = ["tests/test_pod_session.py"]
+
+[[mutation]]
+guard = "Missing inputs loud in wait"
+bug = "wait's missing-inputs exit does not tear the pod down"
+file = "scripts/pod.py"
+find = "                        return _save_fetch_down(ctx, args.session, record, WAIT_INPUTS_MISSING)"
+replace = "                        return WAIT_INPUTS_MISSING"
+tests = ["tests/test_pod_session.py"]
+
+[[mutation]]
+guard = "Missing inputs loud in wait"
+bug = "A push made by hand while wait runs is not seen (wait trusts only its own copy of the record)"
+file = "scripts/pod.py"
+find = '''    pushed = _read(ctx.record_path(session)).get("inputs_pushed") or {}'''
+replace = "    pushed = {}"
+tests = ["tests/test_pod_session.py"]
+
+[[mutation]]
+guard = "Missing inputs loud in wait"
+bug = "A push by hand is not written to the session record"
+file = "scripts/pod.py"
+find = '''    record.setdefault("inputs_pushed", {})[name] = {"sha256": known[name], "bytes": len(body), "at_utc": ctx.stamp()}
+    _write(ctx.record_path(args.session), record)'''
+replace = '''    record.setdefault("inputs_pushed", {})[name] = {"sha256": known[name], "bytes": len(body), "at_utc": ctx.stamp()}'''
+tests = ["tests/test_pod_session.py"]
+
 # --- Tests never touch the network ----------------------------------------------------------------------------------
 
 [[mutation]]
