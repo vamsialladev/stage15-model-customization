@@ -1,6 +1,7 @@
 # M4 plan: time and cost, extrapolated from probe-3c
 
-> A plan, not a result. Sessions 1, 2a and 2b were approved and are done; **session 3 is not approved.** Computed
+> A plan, not a result. Sessions 1, 2a and 2b were approved and are done; session 3 was lost and its re-run
+> approved (2026-12-09, ≤ 2.5 h, ≤ $1.75). Computed
 > by `s15.pod.m4plan.estimate` (tested in `tests/test_m4plan.py`) from the probe-3c slice
 > (`results/pod/probe-3c/summary.json`), 2026-12-06; measured sessions below.
 
@@ -155,8 +156,9 @@ Measured before the laptop slept (verification rows 86–88): boot about 6 min; 
 and checked) 152 s, against 360 s assumed; C13 dev eval 501 s with vLLM and the 3 adapters up in 130 s and 0.834 s
 per request; C42 dev eval 429 s (start 60 s, 0.828 s per request). C's vLLM with adapters runs close to the base
 model's assumed 105 s start and 0.783 s per request. Then the laptop slept and hibernated (04:41–14:46 UTC). No
-results came back. Merge, arm D, C1234's eval and C's throughput are still unmeasured. A re-run is not approved
-(handoff decision L).
+results came back. Merge, arm D, C1234's eval and C's throughput are still unmeasured. RunPod billed **$2.71**
+(about 3.9 h of GPU): the in-pod deadline ended the pod (verification row 93). A re-run was approved on 2026-12-09:
+one L4, ≤ 2.5 h, ≤ $1.75, from the GPU reserve, with the M4 cap amended to $8.87 (`docs/spend.md`).
 
 ## Still unknown
 
