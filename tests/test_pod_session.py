@@ -300,11 +300,13 @@ def test_reachability_gate_when_the_container_never_starts(world) -> None:
 def test_a_hanging_create_is_refused_cleaned_up_and_prints_no_token(world, capsys) -> None:
     """2026-12-05, probe-1: `pod create` never returned; the timeout escaped with the whole command line in it."""
     ctx, _, read_state, set_state = world
-    ctx.ctl.timeout_s = 3
+    # 10 s, not 3: on a loaded Windows laptop the fake's own start-up took most of 3 s, the kill landed while it was
+    # still writing its state file, and the next write failed (verification row 83). The fake hangs for 30 s.
+    ctx.ctl.timeout_s = 10
     set_state(fail_create="hang")
     assert up(ctx) == 2
     out = capsys.readouterr().out
-    assert "did not answer within 3 s" in out and TOKEN not in out and KEY not in out
+    assert "did not answer within 10 s" in out and TOKEN not in out and KEY not in out
     set_state(fail_create=None)
     assert read_state()["pods"] == []  # the pod the hung create left was found by name and deleted
     record = json.loads((ctx.gpu_dir / "probe-1.json").read_text(encoding="utf-8"))
@@ -312,15 +314,68 @@ def test_a_hanging_create_is_refused_cleaned_up_and_prints_no_token(world, capsy
     assert TOKEN not in all_written_text(ctx.root)
 
 
+def write_started(ctx: pod.Context, session: str) -> None:
+    """What the real watchdog writes first (format checked against cmd_watchdog's own output below)."""
+    with pod._watchdog_log(ctx, session).open("a", encoding="utf-8") as f:
+        f.write(f"2026-12-05T10:00:00+00:00 {session} watchdog started (pid 1; deadline x)\n")
+
+
 def test_watchdog_starts_before_the_create(world, monkeypatch) -> None:
     ctx, _, read_state, _ = world
     seen: list[list[str]] = []
-    monkeypatch.setattr(pod, "_start_watchdog", lambda c, s: seen.append([x["argv"][1] for x in read_state()["calls"]]))
+
+    def start(c: pod.Context, s: str) -> None:
+        seen.append([x["argv"][1] for x in read_state()["calls"]])
+        write_started(c, s)
+
+    monkeypatch.setattr(pod, "_start_watchdog", start)
     argv = ["up", "--task", "probe", "--session", "probe-1", "--max-hours", "1", "--commit", COMMIT]
     assert pod.main(argv, ctx) == 0
     assert len(seen) == 1 and "create" not in seen[0]
     record = json.loads((ctx.gpu_dir / "probe-1.json").read_text(encoding="utf-8"))
     assert record["deadline_utc"]
+
+
+def test_up_creates_nothing_until_the_watchdog_says_started(world, monkeypatch, capsys) -> None:
+    """Owner decision J: session 2b's watchdog left an empty log. No "started" line within 30 s: no pod, refused."""
+    ctx, clock, read_state, _ = world
+    monkeypatch.setattr(pod, "_start_watchdog", lambda c, s: None)  # a watchdog that never comes up
+    t0 = clock.t
+    argv = ["up", "--task", "probe", "--session", "probe-1", "--max-hours", "1", "--commit", COMMIT]
+    assert pod.main(argv, ctx) == 2
+    assert "no 'started' line" in capsys.readouterr().out
+    assert "create" not in [x["argv"][1] for x in read_state().get("calls", [])] and read_state()["pods"] == []
+    assert (clock.t - t0).total_seconds() == pod.WATCHDOG_START_S  # it waited the full 30 s, no longer
+    record = json.loads((ctx.gpu_dir / "probe-1.json").read_text(encoding="utf-8"))
+    assert record["ended_utc"] and "refused before the create" in record["note"] and record["pod"] is None
+    assert rp.open_worst_case([record]) == 0  # a refused session holds no part of the cap
+
+
+def test_up_ignores_an_old_started_line_and_shows_the_new_one(world, monkeypatch, capsys) -> None:
+    ctx, _, read_state, _ = world
+    ctx.gpu_dir.mkdir(parents=True, exist_ok=True)
+    write_started(ctx, "probe-1")  # left by an earlier watchdog: must not count
+    monkeypatch.setattr(pod, "_start_watchdog", lambda c, s: None)
+    argv = ["up", "--task", "probe", "--session", "probe-1", "--max-hours", "1", "--commit", COMMIT]
+    assert pod.main(argv, ctx) == 2 and read_state()["pods"] == []
+    (ctx.gpu_dir / "probe-1.json").unlink()  # test only: sessions are written once
+    monkeypatch.setattr(pod, "_start_watchdog", write_started)
+    assert pod.main(argv, ctx) == 0
+    assert "watchdog: 2026-12-05T10:00:00+00:00 probe-1 watchdog started" in capsys.readouterr().out
+
+
+def test_the_real_watchdog_writes_started_first_then_alive(world, monkeypatch, capsys) -> None:
+    ctx, _, _, _ = world
+    monkeypatch.setattr(pod, "keep_awake", lambda on: None)
+    assert up(ctx) == 0
+    capsys.readouterr()
+    assert pod.main(["watchdog", "--session", "probe-1"], ctx) == 0  # runs to the 1 h deadline on the fake clock
+    lines = capsys.readouterr().out.splitlines()
+    assert " probe-1 watchdog started (pid " in lines[0]
+    assert sum(" probe-1 watchdog alive" in x for x in lines) == 1  # at 30 minutes; the deadline came at 60
+    assert any("deadline reached: deleting probe-1" in x for x in lines)
+    ctx.gpu_dir.joinpath("probe-1.watchdog.log").write_text(lines[0] + "\n", encoding="utf-8")
+    assert pod._watchdog_started(ctx, "probe-1", 0) == lines[0]  # the gate reads exactly what the watchdog writes
 
 
 def test_up_gives_the_pod_a_deadline_before_the_watchdog(world) -> None:

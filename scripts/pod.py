@@ -61,6 +61,10 @@ ADAPTER_RECORD = Path("results") / "m4" / "adapters.json"
 IN_POD_MARGIN_MIN = 5  # the pod deletes itself this long before the laptop watchdog would (ADR 0015)
 REACH_AFTER_BOOT_S = 300  # reachability gate (owner, 2026-12-05): an answer through the proxy within 5 min of boot
 BOOT_WITHIN_S = 900  # a container that has not started 15 min after the create is torn down too
+# Owner decision J (2026-12-08): session 2b's watchdog left an empty log, so `up` now creates nothing until the
+# watchdog has written its "started" line; it then logs "alive" every 30 minutes, so a death can be dated.
+WATCHDOG_START_S = 30
+WATCHDOG_ALIVE_EVERY_S = 1800
 
 
 @dataclass
@@ -176,7 +180,17 @@ def cmd_up(args: argparse.Namespace, ctx: Context) -> int:
     }  # fmt: skip
     _write(path, record)
     if args.watchdog:  # before the create: a create that hangs is still deleted (by name) at the deadline
+        log = _watchdog_log(ctx, args.session)
+        offset = log.stat().st_size if log.exists() else 0
         _start_watchdog(ctx, args.session)
+        line = _watchdog_started(ctx, args.session, offset)
+        if not line:  # nothing created yet: refuse, and close the record so a late watchdog exits at once
+            record["ended_utc"] = ctx.stamp()
+            record["note"] = f"refused before the create: no watchdog 'started' line within {WATCHDOG_START_S} s"
+            _write(path, record)
+            raise rp.Refused(f"the watchdog wrote no 'started' line in {log.name} within {WATCHDOG_START_S} s; "
+                             "no pod was created")  # fmt: skip
+        print(f"watchdog: {line}")
     try:
         pod = ctx.ctl.run(command, env)
     except rp.Refused:
@@ -233,11 +247,31 @@ def cmd_selfdelete_test(args: argparse.Namespace, ctx: Context) -> int:
     return 0 if gone else 1
 
 
+def _watchdog_log(ctx: Context, session: str) -> Path:
+    return ctx.gpu_dir / f"{session}.watchdog.log"
+
+
+def _watchdog_started(ctx: Context, session: str, offset: int) -> str:
+    """The watchdog's "started" line written after `offset` in its log, waiting up to WATCHDOG_START_S; else ""."""
+    log, marker, waited = _watchdog_log(ctx, session), f" {session} watchdog started", 0.0
+    while True:
+        if log.exists():
+            with log.open("rb") as f:
+                f.seek(offset)
+                for line in f.read().decode("utf-8", "replace").splitlines():
+                    if marker in line:
+                        return line.strip()
+        if waited >= WATCHDOG_START_S:
+            return ""
+        ctx.sleep(1)
+        waited += 1
+
+
 def _start_watchdog(ctx: Context, session: str) -> None:
     flags = 0
     if sys.platform == "win32":
         flags = subprocess.DETACHED_PROCESS | subprocess.CREATE_NEW_PROCESS_GROUP | subprocess.CREATE_BREAKAWAY_FROM_JOB
-    log = (ctx.gpu_dir / f"{session}.watchdog.log").open("a", encoding="utf-8")
+    log = _watchdog_log(ctx, session).open("a", encoding="utf-8")
     command = [sys.executable, str(Path(__file__).resolve()), "watchdog", "--session", session]
     try:
         subprocess.Popen(command, cwd=ctx.root, stdout=log, stderr=subprocess.STDOUT, stdin=subprocess.DEVNULL,
@@ -259,14 +293,21 @@ def keep_awake(on: bool) -> None:
 def cmd_watchdog(args: argparse.Namespace, ctx: Context) -> int:
     path = ctx.record_path(args.session)
     deadline = datetime.fromisoformat(_read(path)["deadline_utc"])
+    # first, and flushed: `up` creates no pod until it reads this line (owner decision J)
+    print(f"{ctx.stamp()} {args.session} watchdog started (pid {os.getpid()}; deadline {deadline.isoformat()})",
+          flush=True)  # fmt: skip
     keep_awake(True)
     try:
+        last_alive = ctx.now()
         while ctx.now() < deadline:
             if _read(path).get("ended_utc"):
-                print(f"{ctx.stamp()} {args.session} already down; watchdog exits")
+                print(f"{ctx.stamp()} {args.session} already down; watchdog exits", flush=True)
                 return 0
+            if (ctx.now() - last_alive).total_seconds() >= WATCHDOG_ALIVE_EVERY_S:
+                print(f"{ctx.stamp()} {args.session} watchdog alive", flush=True)
+                last_alive = ctx.now()
             ctx.sleep(30)
-        print(f"{ctx.stamp()} deadline reached: deleting {args.session}")
+        print(f"{ctx.stamp()} deadline reached: deleting {args.session}", flush=True)
         return _down(ctx, args.session)
     finally:
         keep_awake(False)
