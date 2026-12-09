@@ -160,6 +160,10 @@ results came back. Merge, arm D, C1234's eval and C's throughput are still unmea
 (about 3.9 h of GPU): the in-pod deadline ended the pod (verification row 93). A re-run was approved on 2026-12-09:
 one L4, ≤ 2.5 h, ≤ $1.75, from the GPU reserve, with the M4 cap amended to $8.87 (`docs/spend.md`).
 
+The re-run `m4s3r` (pod `uu8yyiux3lhnob`, commit `16cb308`) failed through my error: data step 22.7 s and the pod
+answering 8 s after boot, then the job waited 1 h for adapters I never pushed (verification rows 94–95). $0.7065;
+nothing measured beyond the data step. Another try needs the owner's approval (handoff decision M).
+
 ## Still unknown
 
 - vLLM start-up and time per request with 3 LoRA adapters (session 1 measured the base model only).
