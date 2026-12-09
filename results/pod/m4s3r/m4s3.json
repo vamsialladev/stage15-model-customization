@@ -1,0 +1,18 @@
+{
+  "started_utc": "2026-12-09T18:38:58Z",
+  "steps": [
+    {
+      "arm": "",
+      "counts": {
+        "dev_injection": 30,
+        "dev_main": 300,
+        "pii": 60,
+        "train": 6467,
+        "train_dev": 809
+      },
+      "seconds": 22.7,
+      "step": "data"
+    }
+  ],
+  "task": "m4s3"
+}

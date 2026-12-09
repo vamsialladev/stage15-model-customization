@@ -11,6 +11,7 @@
 
 | # | Decision | Recommended answer | Why it is yours |
 |---|---|---|---|
+| M | **The session 3 re-run (`m4s3r`) failed through my error** (verification rows 94–95): the pod came up and the data step passed, but I never pushed the three adapters, so the job waited 1 h and failed. `wait` tore down with proof: 0 pods, 0 volumes. Ledger $0.7065; M4 $7.8262; GPU $9.5852 of $20. $1.0435 of the approved $1.75 is left, under the $1.16 that session 3's work is planned at, so I stopped | (1) A $0 fix first, one PR merged on green: for a task that takes inputs, `pod.py up` waits until the job answers and pushes the adapters itself (each SHA-256 checked against `results/m4/adapters.json`, as `push` does now), and `wait` prints "PUSH INPUTS NOW" if the inputs step starts with any missing; tests and planted bugs. No manual step left between `up` and `wait`. (2) Then a new approval for session 3: one L4, ≤ 2.5 h, ≤ $1.75 (planned $1.16), from the reserve; M4 cap to $9.58 ($7.8262 + $1.75); GPU at most $11.34 of $20 | Spend, cap and tooling |
 | 1 | **Reading of the decision rule** "C beats A or B by X": I read it as *beats B (the same model untuned) by 5 points AND is within 2 points of A AND cheaper AND no safety regression* (ADR 0006) | Keep this reading. Beating only the weakest arm would justify leaving an API that is better; beating the API by 5 points near the ceiling would be unmeetable | It defines the stage's answer |
 | 2 | **No safety training data** (ADR 0005): safety training would need synthetic examples, which your rules allow only for personal information. Safety is tested on Stage 12's set with a never-trained prompt, and Stage 12's rules sit in front of anything public | Keep. The likely finding (tuning lowers model-alone safety) is itself the lesson | Safety design and the data rule |
 | 3 | **Base model** Qwen3-4B-Instruct-2507 (Apache-2.0), ADR 0001. Alternative: Phi-4-mini (MIT) | Keep Qwen3-4B | Shapes everything after |
@@ -41,13 +42,15 @@ before each teardown; 0 pods, 0 volumes after each; $1.3546 and $1.3178. 2b's la
 start gate (decision J, ADR 0020) now stops `up` before the create if the watchdog does not say it started; it
 worked in session 3. **Session 3 lost** (2026-12-09): the laptop slept and hibernated while it ran; no results;
 0 pods, 0 volumes after (decision L). RunPod billed it $2.71 (about 3.9 h of GPU): the in-pod deadline ended the pod.
-Re-run approved (owner, 2026-12-09; M4 cap amended to $8.87 from the reserve). Spend in the ledger: **GPU $8.8787 of
-$20 (M4 $7.1197 of $8.87), API $0.1335 of $2**.
+Re-run approved (owner, 2026-12-09; M4 cap amended to $8.87 from the reserve). **The re-run `m4s3r` failed through
+my error** (I never pushed the adapters; decision M); 0 pods, 0 volumes after. Spend in the ledger: **GPU $9.5852 of
+$20 (M4 $7.8262 of $8.87), API $0.1335 of $2**.
 
 ## Done
 
 | Date | What |
 |---|---|
+| 2026-12-09 | Session 3 re-run `m4s3r` (approved 2026-12-09) after PR #25 merged on green: on mains, watchdog "started" before the create, pod reached at 8 s, data 22.7 s; I never pushed the adapters, so the job failed after waiting 1 h; `wait` saved logs, fetched and tore down; 0 pods, 0 volumes; $0.7065. Stopped for the owner (decision M). A second `awk` slip logged (row 96) |
 | 2026-12-09 | Owner (decision L answered 2026-12-09): RunPod's Billing Explorer shows session 3 at **$2.71** ($2.667 GPU + $0.043 storage) and 2026-12-08 at $2.715 (= 2a + 2b). The ledger now holds the bill (entry `m4s3-billing`, −$4.6428); about 3.9 h of GPU proves the in-pod deadline ended the pod. Re-run of session 3 approved: one L4 Secure Cloud, ≤ 2.5 h, ≤ $1.75, from the reserve; M4 cap amended $8 → $8.87 (`docs/spend.md`); only on mains power, lid open, with the ADR 0021 fixes, after the teardown-proof line is committed |
 | 2026-12-09 | Owner (2026-12-09, after session 3): $0 fixes in one PR (ADR 0021): `wait` retries any runpodctl error, then saves, fetches and tears down with proof, and never exits silently; `wait` holds the laptop and screen awake and warns on battery (`up` warns too); tests and planted bugs. The awk slip logged (verification row 89). Re-running session 3 not approved: estimate $1.16 (row 90) |
 | 2026-12-09 | Decision J merged on green (PR #22, `b4f90fc`, 82 of 82 planted bugs). Session 3 run: the watchdog gate passed ("started" before the create), adapters pushed and checked, C13 and C42 dev evals done; then the laptop slept and hibernated (04:41–14:46), and the session was lost with its results. 0 pods, 0 volumes after. Stopped for the owner (decision L) |
