@@ -142,9 +142,9 @@ tests = ["tests/test_pod_session.py"]
 guard = "Teardown"
 bug = "The watchdog reaches the deadline but does not delete the pod"
 file = "scripts/pod.py"
-find = '''deleting {args.session}")
+find = '''deleting {args.session}", flush=True)
         return _down(ctx, args.session)'''
-replace = '''deleting {args.session}")
+replace = '''deleting {args.session}", flush=True)
         return 0'''
 tests = ["tests/test_pod_session.py"]
 
