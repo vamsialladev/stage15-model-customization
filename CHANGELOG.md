@@ -79,6 +79,9 @@ All notable changes to this project are documented here. The format follows
 - M4 sessions 2a and 2b records: C42 ($1.3546) and C1234 ($1.3178) trained with C13's config unchanged; both
   adapters' SHA-256 in `results/m4/adapters.json`. Session 3 re-estimated at $1.16; M4 $5.57 of $8. 2b's laptop
   watchdog left an empty log (verification row 80; handoff decision J).
+- Watchdog start gate (ADR 0020, owner decision J): the laptop watchdog writes a flushed "started" line first and an
+  "alive" line every 30 minutes; `pod.py up` creates no pod unless that "started" line appears within 30 s, and
+  closes the session record if it does not. Three tests, three more planted bugs (82 in all).
 
 ### Changed
 

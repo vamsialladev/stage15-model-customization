@@ -415,12 +415,34 @@ tests = ["tests/test_pod_session.py"]
 
 [[mutation]]
 guard = "Teardown"
-bug = "The watchdog starts only after a create that may hang"
+bug = "No watchdog is started before a create that may hang"
 file = "scripts/pod.py"
-find = '''    if args.watchdog:  # before the create: a create that hangs is still deleted (by name) at the deadline
-        _start_watchdog(ctx, args.session)
-    try:'''
-replace = '''    try:'''
+find = '''    if args.watchdog:  # before the create: a create that hangs is still deleted (by name) at the deadline'''
+replace = '''    if False:'''
+tests = ["tests/test_pod_session.py"]
+
+[[mutation]]
+guard = "Teardown"
+bug = "up creates the pod although the watchdog never wrote its 'started' line (owner decision J)"
+file = "scripts/pod.py"
+find = '''        if not line:  # nothing created yet'''
+replace = '''        if False:  # nothing created yet'''
+tests = ["tests/test_pod_session.py"]
+
+[[mutation]]
+guard = "Teardown"
+bug = "An old 'started' line left by an earlier watchdog counts as this one's"
+file = "scripts/pod.py"
+find = '''                f.seek(offset)'''
+replace = '''                f.seek(0)'''
+tests = ["tests/test_pod_session.py"]
+
+[[mutation]]
+guard = "Teardown"
+bug = "The watchdog's first line is not the 'started' line the gate reads"
+file = "scripts/pod.py"
+find = '''{args.session} watchdog started (pid'''
+replace = '''{args.session} watchdog up (pid'''
 tests = ["tests/test_pod_session.py"]
 
 # --- Reaching the pod (ADR 0017) ---------------------------------------------------------------------------------
