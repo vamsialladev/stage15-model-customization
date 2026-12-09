@@ -149,6 +149,15 @@ the seeds stay comparable. Whether the retries cost time was not measured.
 1.68 h with the margin, **$1.16** (boot kept at 450 s, the slow case; with the 26 s boot seen in 2b it is 1.53 h,
 $1.05). M4: **$4.4097 actual + $1.16 planned = $5.57** of the $8 cap. GPU after M4 at this plan: about $7.33 of $20.
 
+## Session 3 (2026-12-09, pod `78ikhvgh0ajfwo`, commit `b4f90fc`): lost
+
+Measured before the laptop slept (verification rows 86–88): boot about 6 min; data 24.7 s; inputs (3 adapters pushed
+and checked) 152 s, against 360 s assumed; C13 dev eval 501 s with vLLM and the 3 adapters up in 130 s and 0.834 s
+per request; C42 dev eval 429 s (start 60 s, 0.828 s per request). C's vLLM with adapters runs close to the base
+model's assumed 105 s start and 0.783 s per request. Then the laptop slept and hibernated (04:41–14:46 UTC). No
+results came back. Merge, arm D, C1234's eval and C's throughput are still unmeasured. A re-run is not approved
+(handoff decision L).
+
 ## Still unknown
 
 - vLLM start-up and time per request with 3 LoRA adapters (session 1 measured the base model only).

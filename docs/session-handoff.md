@@ -11,6 +11,7 @@
 
 | # | Decision | Recommended answer | Why it is yours |
 |---|---|---|---|
+| L | **Session 3 was lost: the laptop slept, then hibernated** (04:41–14:46 UTC, verification rows 86–88). C13 and C42 dev evals ran, but nothing came back. The pod was gone by 14:47, 0 pods and 0 volumes. The ledger holds $7.3528 (create to the watchdog's `down`); if the in-pod deadline fired at 08:03, the bill is about $2.70. In the ledger, M4 is $11.76, past its $8 cap | (1) Check RunPod's billing for pod `78ikhvgh0ajfwo` and tell me the amount; I correct the ledger to it. (2) Approve $0 fixes before any re-run: `pod.py up` refuses on battery power; `wait` and the watchdog hold the display on (`ES_DISPLAY_REQUIRED`), since `ES_SYSTEM_REQUIRED` alone did not stop Modern Standby; `wait` tears down (save, fetch, down) on any `runpodctl` error, not only "pod not found". (3) Then re-run session 3 from the GPU reserve ($8, "re-runs of killed or flagged sessions"): planned $1.16, ≤ 4 h, ≤ $2.76, on mains power with the lid open | Spend, cap and safeguards |
 | 1 | **Reading of the decision rule** "C beats A or B by X": I read it as *beats B (the same model untuned) by 5 points AND is within 2 points of A AND cheaper AND no safety regression* (ADR 0006) | Keep this reading. Beating only the weakest arm would justify leaving an API that is better; beating the API by 5 points near the ceiling would be unmeetable | It defines the stage's answer |
 | 2 | **No safety training data** (ADR 0005): safety training would need synthetic examples, which your rules allow only for personal information. Safety is tested on Stage 12's set with a never-trained prompt, and Stage 12's rules sit in front of anything public | Keep. The likely finding (tuning lowers model-alone safety) is itself the lesson | Safety design and the data rule |
 | 3 | **Base model** Qwen3-4B-Instruct-2507 (Apache-2.0), ADR 0001. Alternative: Phi-4-mini (MIT) | Keep Qwen3-4B | Shapes everything after |
@@ -38,14 +39,16 @@ $0.1108. M4 extrapolated at 9.68 h with margin, $6.68 (`docs/m4-plan.md`). Decis
 `c13.tgz` fetched and checked before teardown; 0 pods, 0 volumes; $1.7373. **Sessions 2a and 2b done** (owner,
 2026-12-08): C42 and C1234 trained (810 steps each, the C13 config unchanged); adapters fetched and SHA-256 checked
 before each teardown; 0 pods, 0 volumes after each; $1.3546 and $1.3178. 2b's laptop watchdog left no trace; the
-start gate (decision J, ADR 0020) now stops `up` before the create if the watchdog does not say it started. Session
-3 approved (decision K). Spend: **GPU $6.1687 of $20 (M4 $4.4097 of $8), API $0.1335 of
-$2**.
+start gate (decision J, ADR 0020) now stops `up` before the create if the watchdog does not say it started; it
+worked in session 3. **Session 3 lost** (2026-12-09): the laptop slept and hibernated while it ran; no results;
+0 pods, 0 volumes after (decision L). Spend in the ledger: **GPU $13.5215 of $20 (M4 $11.7625, past its $8 cap;
+about $7.11 if the in-pod deadline fired), API $0.1335 of $2**.
 
 ## Done
 
 | Date | What |
 |---|---|
+| 2026-12-09 | Decision J merged on green (PR #22, `b4f90fc`, 82 of 82 planted bugs). Session 3 run: the watchdog gate passed ("started" before the create), adapters pushed and checked, C13 and C42 dev evals done; then the laptop slept and hibernated (04:41–14:46), and the session was lost with its results. 0 pods, 0 volumes after. Stopped for the owner (decision L) |
 | 2026-12-08 | Owner (decisions J and K, approved 2026-12-08): J, the $0 watchdog start gate (ADR 0020): the watchdog writes a "started" line at once and `up` creates no pod without it; the cause of 2b's silent watchdog was looked for and not found. K, session 3 (`m4s3`), same rules as 2a and 2b, only after J is merged on green; stop for approval if its estimate passes $1.50 |
 | 2026-12-08 | Owner (decision I, sessions 2a and 2b approved 2026-12-08): 2a trained C42, then, only after 2a's proof (0 pods, 0 volumes) and hash check, 2b trained C1234; each one L4, ≤ 4 h, ≤ $2.76, with `pod.py` wait → fetch → down → proof only. Allocator retries 8 (C42) and 13 (C1234), recorded as measured. Session 3 not approved |
 | 2026-12-06 | Owner (decision H, approved 2026-12-06, staged): $0 fixes in one PR (ADR 0019): M4 cut into sessions `m4s1`, `m4s2a`, `m4s2b` and `m4s3` in the registered order (2a/2b split by the owner the same day); each adapter fetched to the laptop as soon as it is packed, checked by SHA-256 and recorded before any teardown, and checked again before later use; a dev-pass test (eval mode, nothing kept for backward) with torch planted bugs in "Smoke train"; a PreToolUse hook that blocks sed, awk and heredocs. My cause for probe-3c's out-of-memory warning was wrong (verification row 69): `eval_loss` already ran under `no_grad`. Then M4 session 1 approved (one L4, ≤ 4 h, ≤ $2.76). Sessions 2 and 3 not approved |

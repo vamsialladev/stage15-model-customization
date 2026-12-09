@@ -82,6 +82,8 @@ All notable changes to this project are documented here. The format follows
 - Watchdog start gate (ADR 0020, owner decision J): the laptop watchdog writes a flushed "started" line first and an
   "alive" line every 30 minutes; `pod.py up` creates no pod unless that "started" line appears within 30 s, and
   closes the session record if it does not. Three tests, three more planted bugs (82 in all).
+- M4 session 3 record: lost. The laptop slept, then hibernated, while it ran (verification rows 86–88). 0 pods,
+  0 volumes after; $7.3528 charged in the ledger until RunPod's bill is checked (handoff decision L).
 
 ### Changed
 
