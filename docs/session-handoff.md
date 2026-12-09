@@ -1,6 +1,6 @@
 # Session handoff
 
-> Stage 15 of a simulated hotel-group engagement. Updated 2026-12-08.
+> Stage 15 of a simulated hotel-group engagement. Updated 2026-12-09.
 
 > **Open the next Stage 15 session in `C:\projects\project1\stage15-model-customization`, not the parent folder.**
 > Claude Code loads `.claude/settings.json` (the hook that blocks sed, awk and heredocs, ADR 0019) only from the
@@ -11,7 +11,6 @@
 
 | # | Decision | Recommended answer | Why it is yours |
 |---|---|---|---|
-| L | **Session 3 was lost: the laptop slept, then hibernated** (04:41–14:46 UTC, verification rows 86–88). C13 and C42 dev evals ran, but nothing came back. The pod was gone by 14:47, 0 pods and 0 volumes. The ledger holds $7.3528 (create to the watchdog's `down`); if the in-pod deadline fired at 08:03, the bill is about $2.70. In the ledger, M4 is $11.76, past its $8 cap | (1) Check RunPod's billing for pod `78ikhvgh0ajfwo` and tell me the amount; I correct the ledger to it. (2) The $0 fixes the owner approved on 2026-12-09 are done (ADR 0021): `wait` retries any `runpodctl` error, then saves, fetches and proves the teardown; `wait` holds the laptop and screen awake and warns on battery; tests and planted bugs. They cannot stop a closed lid or a hibernate on an empty battery: run sessions on mains power with the lid open. (3) Re-run of session 3: **not approved**. Estimate from session 3's own measurements (verification row 90): 1.29 h, 1.68 h with the margin, **$1.16** planned, $2.76 worst case (4 h). It does not fit M4's $8 cap even on the likely bill ($7.11 + $1.16 = $8.27); recommended: from the GPU reserve ($8, "re-runs of killed or flagged sessions"), on mains power with the lid open | Spend, cap and safeguards |
 | 1 | **Reading of the decision rule** "C beats A or B by X": I read it as *beats B (the same model untuned) by 5 points AND is within 2 points of A AND cheaper AND no safety regression* (ADR 0006) | Keep this reading. Beating only the weakest arm would justify leaving an API that is better; beating the API by 5 points near the ceiling would be unmeetable | It defines the stage's answer |
 | 2 | **No safety training data** (ADR 0005): safety training would need synthetic examples, which your rules allow only for personal information. Safety is tested on Stage 12's set with a never-trained prompt, and Stage 12's rules sit in front of anything public | Keep. The likely finding (tuning lowers model-alone safety) is itself the lesson | Safety design and the data rule |
 | 3 | **Base model** Qwen3-4B-Instruct-2507 (Apache-2.0), ADR 0001. Alternative: Phi-4-mini (MIT) | Keep Qwen3-4B | Shapes everything after |
@@ -41,13 +40,15 @@ $0.1108. M4 extrapolated at 9.68 h with margin, $6.68 (`docs/m4-plan.md`). Decis
 before each teardown; 0 pods, 0 volumes after each; $1.3546 and $1.3178. 2b's laptop watchdog left no trace; the
 start gate (decision J, ADR 0020) now stops `up` before the create if the watchdog does not say it started; it
 worked in session 3. **Session 3 lost** (2026-12-09): the laptop slept and hibernated while it ran; no results;
-0 pods, 0 volumes after (decision L). Spend in the ledger: **GPU $13.5215 of $20 (M4 $11.7625, past its $8 cap;
-about $7.11 if the in-pod deadline fired), API $0.1335 of $2**.
+0 pods, 0 volumes after (decision L). RunPod billed it $2.71 (about 3.9 h of GPU): the in-pod deadline ended the pod.
+Re-run approved (owner, 2026-12-09; M4 cap amended to $8.87 from the reserve). Spend in the ledger: **GPU $8.8787 of
+$20 (M4 $7.1197 of $8.87), API $0.1335 of $2**.
 
 ## Done
 
 | Date | What |
 |---|---|
+| 2026-12-09 | Owner (decision L answered 2026-12-09): RunPod's Billing Explorer shows session 3 at **$2.71** ($2.667 GPU + $0.043 storage) and 2026-12-08 at $2.715 (= 2a + 2b). The ledger now holds the bill (entry `m4s3-billing`, −$4.6428); about 3.9 h of GPU proves the in-pod deadline ended the pod. Re-run of session 3 approved: one L4 Secure Cloud, ≤ 2.5 h, ≤ $1.75, from the reserve; M4 cap amended $8 → $8.87 (`docs/spend.md`); only on mains power, lid open, with the ADR 0021 fixes, after the teardown-proof line is committed |
 | 2026-12-09 | Owner (2026-12-09, after session 3): $0 fixes in one PR (ADR 0021): `wait` retries any runpodctl error, then saves, fetches and tears down with proof, and never exits silently; `wait` holds the laptop and screen awake and warns on battery (`up` warns too); tests and planted bugs. The awk slip logged (verification row 89). Re-running session 3 not approved: estimate $1.16 (row 90) |
 | 2026-12-09 | Decision J merged on green (PR #22, `b4f90fc`, 82 of 82 planted bugs). Session 3 run: the watchdog gate passed ("started" before the create), adapters pushed and checked, C13 and C42 dev evals done; then the laptop slept and hibernated (04:41–14:46), and the session was lost with its results. 0 pods, 0 volumes after. Stopped for the owner (decision L) |
 | 2026-12-08 | Owner (decisions J and K, approved 2026-12-08): J, the $0 watchdog start gate (ADR 0020): the watchdog writes a "started" line at once and `up` creates no pod without it; the cause of 2b's silent watchdog was looked for and not found. K, session 3 (`m4s3`), same rules as 2a and 2b, only after J is merged on green; stop for approval if its estimate passes $1.50 |

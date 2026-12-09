@@ -82,6 +82,8 @@ All notable changes to this project are documented here. The format follows
 - Watchdog start gate (ADR 0020, owner decision J): the laptop watchdog writes a flushed "started" line first and an
   "alive" line every 30 minutes; `pod.py up` creates no pod unless that "started" line appears within 30 s, and
   closes the session record if it does not. Three tests, three more planted bugs (82 in all).
+- Session 3's cost from RunPod's bill: $2.71 (about 3.9 h of GPU, so the in-pod deadline ended the pod); ledger
+  correction entry; M4 cap amended $8 → $8.87 from the GPU reserve for the approved re-run (owner, 2026-12-09).
 - `wait` survives runpodctl errors and laptop sleep (ADR 0021, owner, 2026-12-09): any runpodctl error is tried
   again (3 tries, 30 s apart); if it lasts, `wait` saves logs, fetches adapters and results, then tears down with
   proof (exit 14); a teardown that keeps failing refuses loudly ("TEARDOWN NOT PROVEN"). `wait` holds the laptop
