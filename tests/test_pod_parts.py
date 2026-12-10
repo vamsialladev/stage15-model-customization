@@ -497,6 +497,36 @@ def test_arm_d_only_session_is_session_three_from_the_merge_on() -> None:
     assert not any(set(s.case_sets) & set(steps.HELDOUT_SETS) for s in steps.plan(steps.M4_ARM_D_ONLY))
 
 
+def test_median_seed_scores_raw_answers_not_the_pods_counts(tmp_path: Path) -> None:
+    from scripts import median_seed
+
+    cases = [{"id": f"dm{i}", "text": f"case {i}", "service": "hotel", "slots": {}} for i in range(10)]
+    (tmp_path / "data" / "cases").mkdir(parents=True)
+    (tmp_path / "data" / "cases" / "dev_main.jsonl").write_text(
+        "".join(json.dumps(c) + "\n" for c in cases), encoding="utf-8"
+    )
+    runs = []
+    for seed, right in ((13, 7), (42, 5), (1234, 9)):  # median: C13
+        folder = tmp_path / f"C{seed}"
+        folder.mkdir()
+        rows = [{"answer": json.dumps({"service": "hotel" if i < right else "taxi", "slots": {}}), "arm": f"C{seed}",
+                 "case_id": c["id"], "case_set": "dev_main", "cost_usd": 0.0, "error": "", "finish_reason": "stop",
+                 "input_tokens": 1, "latency_s": 0.1, "output_tokens": 1, "repeat": 0, "run_id": f"r-C{seed}",
+                 "valid": True} for i, c in enumerate(cases)]  # fmt: skip
+        (folder / "answers.jsonl").write_text("".join(json.dumps(r) + "\n" for r in rows), encoding="utf-8")
+        (folder / "run.json").write_text(json.dumps({"metrics": {"dev_main/0": {"joint_exact": 10}}}), encoding="utf-8")
+        runs.append(folder)
+    rec = median_seed.record(runs, tmp_path)
+    assert rec["seed"] == 13  # from the answers; the run records' own (wrong) counts are never read
+    assert {k: v["joint_exact"] for k, v in rec["dev_main"].items()} == {"C13": 7, "C42": 5, "C1234": 9}
+    with pytest.raises(SystemExit, match="appears twice"):
+        median_seed.record(runs[:1] * 2, tmp_path)
+
+
+@pytest.mark.skipif(
+    not (ROOT / "data" / "cases" / "dev_main.jsonl").exists() or not (ROOT / "results" / "pod").exists(),
+    reason="needs the built dev cases (scripts/build_data.py, git-ignored) and the fetched runs: on the laptop",
+)
 def test_the_median_seed_record_comes_from_the_scored_dev_runs() -> None:
     """results/m4/median_seed.json (read by the pod in m4s3d and M5) equals a fresh scoring of m4s3r2's C runs."""
     from scripts import median_seed
@@ -508,8 +538,6 @@ def test_the_median_seed_record_comes_from_the_scored_dev_runs() -> None:
     committed = json.loads((ROOT / "results" / "m4" / "median_seed.json").read_text(encoding="utf-8"))
     assert committed["seed"] == rec["seed"]
     assert {k: v["joint_exact"] for k, v in committed["dev_main"].items()} == {"C13": 270, "C42": 268, "C1234": 274}
-    with pytest.raises(SystemExit, match="appears twice"):
-        median_seed.record(runs[:1] * 2, ROOT)
 
 
 def test_probe_is_a_measurement_not_the_job() -> None:

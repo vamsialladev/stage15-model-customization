@@ -7,9 +7,11 @@ opened (the test guard refuses even loopback): the health check reads the log, a
 
 from __future__ import annotations
 
+import hashlib
 import io
 import json
 import os
+import shutil
 import sys
 import tarfile
 import time
@@ -18,11 +20,14 @@ from pathlib import Path
 import pytest
 
 from s15.arms import Completion
+from s15.labels import SERVICES
 from s15.pod import steps as st
 from scripts import pod_job
+from tests.fixtures import unique_text
 
 ROOT = Path(__file__).resolve().parents[1]
 FAKE = ROOT / "tests" / "fake_llama_server.py"
+DEV_MAIN = 20  # invented dev_main cases in the rehearsals
 
 # Lines as b13006 prints them with the threshold at 4 (formats from src/llama-model.cpp `load_tensors`, prefix from
 # common/log.cpp); Qwen3-4B has 36 layers, so 37 with the output layer.
@@ -150,9 +155,20 @@ def small_tgz(name: str) -> bytes:
 
 @pytest.fixture
 def d_world(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
-    """Session m4s3d's job with its slow or external parts replaced: the data step (the real committed dev cases),
-    the input check (small adapter packs), the merge, the llama.cpp download and the CPU facts. The servers, the GPU
-    check, the log copies, the pace check, the endpoint and the evaluation are the real code."""
+    """Session m4s3d's job with its slow or external parts replaced: the repo root (a temporary one holding the
+    records the job reads and the committed safety set, so the test needs nothing built or git-ignored), the data
+    step (small invented case files), the input check (small adapter packs), the merge, the llama.cpp download and
+    the CPU facts. The servers, the GPU check, the log copies, the pace check and the evaluation are the real code."""
+    root = tmp_path / "repo"
+    adapters = {f"c{s}.tgz": small_tgz(f"c{s}") for s in st.SEEDS}
+    (root / "results" / "m4").mkdir(parents=True)
+    (root / "results" / "m4" / "adapters.json").write_text(
+        json.dumps({n: hashlib.sha256(b).hexdigest() for n, b in adapters.items()}), encoding="utf-8"
+    )
+    (root / "results" / "m4" / "median_seed.json").write_text(json.dumps({"seed": 13}), encoding="utf-8")
+    (root / "data" / "safety").mkdir(parents=True)
+    shutil.copy(ROOT / "data" / "safety" / "safety_cases.jsonl", root / "data" / "safety" / "safety_cases.jsonl")
+    monkeypatch.setattr(pod_job, "ROOT", root)
     started: list[list[str]] = []
     holder: dict = {"log": tmp_path / "none.log", "delay_s": 0.0, "mode": "gpu"}
     real_sleep = time.sleep
@@ -165,9 +181,14 @@ def d_world(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
             super().__init__([sys.executable, str(FAKE), *command[1:]], health_url, log_path, timeout_s, env, keep)
 
     def data_step(work: Path) -> pod_job.Data:
-        data = pod_job.Data(work)
-        data.cases = ROOT / "data" / "cases"
-        return data
+        cases = work / "cases"
+        cases.mkdir(parents=True, exist_ok=True)
+        sizes = {"train": 5, "train_dev": 5, "fewshot": 5, "dev_main": DEV_MAIN, "dev_injection": 5, "pii": 5}
+        for name, n in sizes.items():
+            rows = [{"id": f"{name}{i}", "text": unique_text(i, name), "service": SERVICES[i % 5], "slots": {}}
+                    for i in range(n)]  # fmt: skip
+            (cases / f"{name}.jsonl").write_text("".join(json.dumps(r) + "\n" for r in rows), encoding="utf-8")
+        return pod_job.Data(work)
 
     checked: list[dict] = []
     merged: list[str] = []
@@ -191,8 +212,8 @@ def d_world(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
     monkeypatch.delenv("S15_DEADLINE_EPOCH", raising=False)
     inbox = tmp_path / "in"
     inbox.mkdir()
-    for name in json.loads((ROOT / "results" / "m4" / "adapters.json").read_text(encoding="utf-8")):
-        (inbox / name).write_bytes(small_tgz(name.removesuffix(".tgz")))
+    for name, body in adapters.items():
+        (inbox / name).write_bytes(body)
     return {"started": started, "checked": checked, "merged": merged, "work": tmp_path / "work",
             "out": tmp_path / "out", "inbox": inbox, "holder": holder}  # fmt: skip
 
@@ -204,11 +225,11 @@ def test_rehearsal_m4s3d_arm_d_on_the_gpu(d_world, monkeypatch: pytest.MonkeyPat
     assert [s["step"] for s in report["steps"]] == ["data", "inputs", "merge_quantize", "eval", "latency"]
     assert w["checked"] and w["merged"] == ["c13"]  # the median seed from results/m4/median_seed.json
     d = report["steps"][3]
-    assert d["backend"] == "cuda" and d["eval"]["dev_main/0"]["n"] == 300
+    assert d["backend"] == "cuda" and d["eval"]["dev_main/0"]["n"] == DEV_MAIN
     cuda, latency = w["started"]
     assert cuda[cuda.index("-t") + 1] == "6" and cuda[-2:] == ["--verbosity", "4"]
     assert latency[latency.index("-t") + 1] == "4" and "--verbosity" not in latency
-    assert report["steps"][4]["latency"]["requests"] == st.D_LATENCY_CASES
+    assert report["steps"][4]["latency"]["requests"] == min(DEV_MAIN, st.D_LATENCY_CASES)
     kept = (w["out"] / "logs" / "llama-d.log").read_text(encoding="utf-8")
     assert "offloaded 37/37 layers to GPU" in kept and "CUDA0 model buffer size" in kept
     assert "prompt eval time" in kept and "request:" not in kept  # timing lines back, request text not
@@ -224,13 +245,13 @@ def test_rehearsal_m4s3d_without_a_gpu_falls_back_then_stops_early(
     monkeypatch.setenv("S15_DEADLINE_EPOCH", str(time.time() + pod_job.STOP_BEFORE_S + 30))
     w = d_world
     w["holder"]["mode"] = "no-device"
-    w["holder"]["delay_s"] = 0.5  # 437 more at 0.5 s cannot fit in 30 s
+    w["holder"]["delay_s"] = 0.5  # the other 77 requests (20 + 5 + 5 + 48 safety - 1) at 0.5 s cannot fit in 30 s
     argv = ["--task", "m4s3d", "--work", str(w["work"]), "--out", str(w["out"]), "--inbox", str(w["inbox"])]
     assert pod_job.main(argv) == 1
     out = capsys.readouterr().out
     assert "D: CUDA build load check: offloaded 37/37 layers but the CUDA model buffers hold 0 of 2407 MiB" in out
     assert "registered fallback: the CPU build on the pod's CPU share" in out
-    assert "error: step stopped early, it cannot finish before the job's stop: 437 requests left" in out
+    assert "error: step stopped early, it cannot finish before the job's stop: 77 requests left" in out
     cuda, cpu = w["started"]
     assert cuda[-2:] == ["--verbosity", "4"]  # the load log was asked for, and it showed no GPU buffers
     assert cpu[cpu.index("-t") + 1] == "6" and cpu[cpu.index("-ngl") + 1] == "0"
