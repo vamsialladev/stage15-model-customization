@@ -27,9 +27,9 @@ provider's console is the record of what was charged; this page tracks estimates
 |---|---|---|---|
 | M3 | Arm A on dev: (300 + 30 + 48 + 60) cases × 3 runs ≈ 1,300 calls × about 600 input and 60 output tokens | about $0.12 | $0.50 |
 | M4a | Probe: one L4 session, at most 1 h (`pod.py up --task probe`): host facts, data rebuild check, base vLLM on 5 cases, 2 training steps on the real model (measures memory and tokens per second), LoRA serving, merge. Turns the M4 estimate into a measured one. Counts inside M4's $8 | about $0.40–0.70 | 1 h × listed price |
-| M4 | In 4 sessions (ADR 0019). Sessions 1, 2a and 2b done ($4.4097). Session 3 lost (laptop asleep), billed $2.71. Re-run `m4s3r` (approved 2026-12-09, ≤ 2.5 h, ≤ $1.75, from the reserve) failed: I did not push the adapters; $0.7065. Another re-run approved (owner, decision M, 2026-12-09): one L4 Secure Cloud, ≤ 2.5 h, ≤ $1.75, only after the $0 fix (ADR 0022) is merged on green; if it fails for any reason, stop (no retries without the owner). That re-run, `m4s3r2`, measured C dev ×3, C throughput and the merge, but not arm D (CUDA check failed, CPU fallback too slow); $1.5780. M4 so far **$9.4042**; stopped for the owner | $1.16 planned | **$9.58** (amended again) |
+| M4 | In 4 sessions (ADR 0019). Sessions 1, 2a and 2b done ($4.4097). Session 3 lost (laptop asleep), billed $2.71. Re-run `m4s3r` (approved 2026-12-09, ≤ 2.5 h, ≤ $1.75, from the reserve) failed: I did not push the adapters; $0.7065. Another re-run approved (owner, decision M, 2026-12-09): one L4 Secure Cloud, ≤ 2.5 h, ≤ $1.75, only after the $0 fix (ADR 0022) is merged on green; if it fails for any reason, stop (no retries without the owner). That re-run, `m4s3r2`, measured C dev ×3, C throughput and the merge, but not arm D (CUDA check failed, CPU fallback too slow); $1.5780. M4 so far **$9.4042**; stopped for the owner. Arm-D-only session `m4s3d` approved (owner, decision N, 2026-12-10): one L4 Secure Cloud, ≤ 1 h, ≤ $0.69, after the $0 fix (ADR 0023) is merged on green | about $0.46 planned (about 40 min; arm D's latency on 4 CPU cores, 100 cases, is the unmeasured part: 10–16 s a case assumed) | **$10.27** (third amendment) |
 | M5 | Held-out once: A (API), B*/C (GPU), D | about $1 GPU, $0.05 API | $4 GPU, $0.50 API |
-| Reserve | Re-runs of killed or flagged sessions only | | GPU **$5.54** (was $8; $1.75 and then $0.71 moved to M4), API $1 |
+| Reserve | Re-runs of killed or flagged sessions only | | GPU **$4.85** (was $8; $1.75, $0.71 and $0.69 moved to M4), API $1 |
 
 **Amendment to the M4 cap (owner, 2026-12-09).** Session 3 was lost because the laptop slept and hibernated
 (verification rows 86–88), so its work must run again. The owner approved one re-run, ≤ 2.5 h and ≤ $1.75, paid
@@ -42,3 +42,10 @@ its adapters (verification rows 94–95), so session 3's work is still undone. A
 approved one more re-run: one L4 Secure Cloud, ≤ 2.5 h, ≤ $1.75. The M4 cap rises from $8.87 to **$9.58** ($7.8262
 spent + $1.75); the reserve falls to $5.54. GPU total must stay at or under **$11.34** of $20 ($9.5852 + $1.75). If
 this re-run fails for any reason, it stops there: no retry without the owner.
+
+**Third amendment to the M4 cap (owner, decision N, 2026-12-10).** The re-run `m4s3r2` measured C's dev runs, C's
+throughput and the merge, but not arm D (verification rows 98–99), so arm D's dev run and latency are still undone.
+After the $0 fix (ADR 0023), the owner approved one arm-D-only session, `m4s3d`: one L4 Secure Cloud, ≤ 1 h,
+≤ $0.69. The M4 cap rises from $9.58 to **$10.27** ($9.58 + $0.69, from the reserve); the reserve falls from $5.54 to
+$4.85. GPU total must stay at or under **$11.85** of $20 ($11.1632 + $0.69). If arm D fails again, it stops there: no
+more GPU without the owner.

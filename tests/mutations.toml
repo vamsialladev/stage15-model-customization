@@ -689,9 +689,9 @@ tests = ["tests/test_pod_job.py"]
 guard = "Arm D on the GPU"
 bug = "A CUDA build that left layers on the CPU is reported as the GPU backend"
 file = "scripts/pod_job.py"
-find = "        if not layers or layers[0] != layers[1]:"
+find = "        if not ok:"
 replace = "        if False:"
-tests = ["tests/test_pod_job.py"]
+tests = ["tests/test_pod_job.py", "tests/test_arm_d.py"]
 
 [[mutation]]
 guard = "Arm D latency on 4 cores"
@@ -879,3 +879,167 @@ find = '''    monkeypatch.setattr(socket.socket, "connect", refuse)
     monkeypatch.setattr(socket, "getaddrinfo", refuse)'''
 replace = "    pass"
 tests = ["tests/test_network_guard.py"]
+
+# --- Arm D's GPU check reads what llama.cpp b13006 prints (owner decision N, ADR 0023) ----------------------------
+
+[[mutation]]
+guard = "Arm D GPU check"
+bug = "The GPU server is started without the load log (b13006's default threshold drops it: session m4s3r2)"
+file = "scripts/pod_job.py"
+find = ''',
+                                      verbosity=st.LLAMA_LOAD_LOG_VERBOSITY)  # fmt: skip'''
+replace = ''')  # fmt: skip'''
+tests = ["tests/test_arm_d.py", "tests/test_pod_job.py"]
+
+[[mutation]]
+guard = "Arm D GPU check"
+bug = "The load log threshold stays at b13006's default (3)"
+file = "src/s15/pod/steps.py"
+find = "LLAMA_LOAD_LOG_VERBOSITY = 4"
+replace = "LLAMA_LOAD_LOG_VERBOSITY = 3"
+tests = ["tests/test_arm_d.py", "tests/test_pod_job.py"]
+
+[[mutation]]
+guard = "Arm D GPU check"
+bug = "A partial offload passes the check"
+file = "src/s15/pod/steps.py"
+find = "    if layers[0] != layers[1]:"
+replace = "    if False:"
+tests = ["tests/test_arm_d.py"]
+
+[[mutation]]
+guard = "Arm D GPU check"
+bug = "The offload line alone passes (b13006 prints it from the requested count, device or not)"
+file = "src/s15/pod/steps.py"
+find = "    if total <= 0 or gpu / total < GPU_SHARE_MIN:"
+replace = "    if False:"
+tests = ["tests/test_arm_d.py"]
+
+[[mutation]]
+guard = "Arm D GPU check"
+bug = "Pinned host memory (CUDA_Host) counts as the GPU"
+file = "src/s15/pod/steps.py"
+find = '''_GPU_BUFFER = re.compile(r"CUDA[0-9]+")'''
+replace = '''_GPU_BUFFER = re.compile(r"CUDA\S*")'''
+tests = ["tests/test_arm_d.py"]
+
+# --- The llama.cpp server logs come back with the results ----------------------------------------------------------
+
+[[mutation]]
+guard = "Server logs come back"
+bug = "The server's log stays on the pod"
+file = "scripts/pod_job.py"
+find = '''                 keep=out / "logs" / f"{name}.log")  # fmt: skip'''
+replace = '''                 keep=None)  # fmt: skip'''
+tests = ["tests/test_arm_d.py", "tests/test_pod_job.py"]
+
+[[mutation]]
+guard = "Server logs come back"
+bug = "The kept log is not rewritten when the server stops (timing lines lost)"
+file = "scripts/pod_job.py"
+find = '''        self._log.close()
+        self._keep_log()'''
+replace = '''        self._log.close()'''
+tests = ["tests/test_arm_d.py"]
+
+[[mutation]]
+guard = "Server logs come back"
+bug = "Every line after the load comes back, request text included"
+file = "src/s15/pod/steps.py"
+find = "    kept = [line for line in rest.splitlines() if _KEEP_AFTER_LOAD.search(line)]"
+replace = "    kept = rest.splitlines()"
+tests = ["tests/test_arm_d.py"]
+
+# --- llama.cpp threads from the pod's CPU share ----------------------------------------------------------------------
+
+[[mutation]]
+guard = "CPU share"
+bug = "The cgroup quota is ignored (48 threads on a smaller share)"
+file = "src/s15/pod/steps.py"
+find = "    return max(1, min(visible, int(quota // period)))"
+replace = "    return visible"
+tests = ["tests/test_arm_d.py", "tests/test_pod_job.py"]
+
+[[mutation]]
+guard = "CPU share"
+bug = "The CPU fallback runs one thread per visible CPU"
+file = "scripts/pod_job.py"
+find = "        cmd, env = st.llama_server_command(gguf, share, str(tools.cpu_server)), tools.cpu_env"
+replace = "        cmd, env = st.llama_server_command(gguf, len(cpus), str(tools.cpu_server)), tools.cpu_env"
+tests = ["tests/test_arm_d.py", "tests/test_pod_job.py"]
+
+[[mutation]]
+guard = "CPU share"
+bug = "Arm D latency runs 4 threads on a share of fewer than 4 CPUs"
+file = "scripts/pod_job.py"
+find = "        if share < st.D_LATENCY_THREADS:"
+replace = "        if False:"
+tests = ["tests/test_pod_job.py"]
+
+# --- A request loop that cannot finish stops early -----------------------------------------------------------------
+
+[[mutation]]
+guard = "Pace check"
+bug = "The pace check never stops anything"
+file = "src/s15/pod/steps.py"
+find = "    if now + needed > stop_at:"
+replace = "    if False:"
+tests = ["tests/test_arm_d.py", "tests/test_pod_job.py"]
+
+[[mutation]]
+guard = "Pace check"
+bug = "The pace is the slowest request seen, so a slow first request stops a loop that would finish"
+file = "scripts/pod_job.py"
+find = "else min(self.fastest, done.latency_s)"
+replace = "else max(self.fastest, done.latency_s)"
+tests = ["tests/test_pod_job.py"]
+
+[[mutation]]
+guard = "Pace check"
+bug = "Evaluation runs unpaced"
+file = "scripts/pod_job.py"
+find = "    endpoint: Any = Paced(plain, sum(len(data.get(s)) for s in sets) * repeats)"
+replace = "    endpoint: Any = plain"
+tests = ["tests/test_arm_d.py"]
+
+[[mutation]]
+guard = "Pace check"
+bug = "The stop time ignores the 8 minutes the pod keeps for packing"
+file = "scripts/pod_job.py"
+find = "    return deadline - STOP_BEFORE_S if deadline > 0 else None"
+replace = "    return deadline if deadline > 0 else None"
+tests = ["tests/test_pod_job.py"]
+
+[[mutation]]
+guard = "Pace check"
+bug = "A stopped step crashes the job instead of a clear error and exit 1"
+file = "scripts/pod_job.py"
+find = "    except st.WontFinish as exc:  # owner decision N: stop a step that cannot finish rather than run into the deadline"
+replace = "    except KeyboardInterrupt as exc:"
+tests = ["tests/test_arm_d.py"]
+
+# --- Session m4s3d: arm D only ------------------------------------------------------------------------------------
+
+[[mutation]]
+guard = "Arm D only session"
+bug = "m4s3d skips its inputs (the merge has no adapter)"
+file = "src/s15/pod/steps.py"
+find = '''        return [Step("data"), Step("inputs"), *body[start:]]'''
+replace = '''        return [Step("data"), *body[start:]]'''
+tests = ["tests/test_pod_parts.py", "tests/test_arm_d.py"]
+
+[[mutation]]
+guard = "Arm D only session"
+bug = "up starts m4s3d without the median seed record"
+file = "scripts/pod.py"
+find = '''    if args.task in (st.M4_ARM_D_ONLY, "m5") and not (ctx.root / MEDIAN_SEED_RECORD).exists():'''
+replace = '''    if False:'''
+tests = ["tests/test_pod_session.py"]
+
+[[mutation]]
+guard = "Arm D only session"
+bug = "m4s3d picks the median seed from C scores it never measured"
+file = "scripts/pod_job.py"
+find = '''            seed = st.median_seed(dev_joint) if task in ("m4", "m4s3") else json.loads('''
+replace = '''            seed = st.median_seed(dev_joint) if task in ("m4", "m4s3", "m4s3d") else json.loads('''
+tests = ["tests/test_arm_d.py"]

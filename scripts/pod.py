@@ -54,7 +54,8 @@ EXE = ROOT / "tools" / "bin" / "runpodctl.exe"
 # Proposed pin (Stage 11 D-013, ran on RunPod in Stage 11); confirmed or replaced in amendment 002 after the probe.
 IMAGE = "vllm/vllm-openai@sha256:20fdb089454afbb324efa4110a2c025ff7b27cc1a086e07aa580b18df8ad1ce1"  # tag v0.34.0
 MIN_CUDA = "13.0"  # the image needs CUDA >= 13.0 (Stage 11 D-016)
-TASKS_NEEDING_AMENDMENT_002 = ("m4", "m4s1", "m4s2a", "m4s2b", "m4s3", "m5")
+TASKS_NEEDING_AMENDMENT_002 = ("m4", "m4s1", "m4s2a", "m4s2b", "m4s3", "m4s3d", "m5")
+MEDIAN_SEED_RECORD = Path("results") / "m4" / "median_seed.json"  # arm D's seed, read by the pod in m4s3d and m5
 # Trained adapters (owner decision H, ADR 0019): each is fetched as soon as the pod packs it, checked against the
 # SHA-256 the pod reports, kept in the git-ignored folder below (matched by `adapters/` in .gitignore), and its
 # SHA-256 is recorded in the committed file below. Later sessions and M5 push it back; both ends check it again.
@@ -150,6 +151,9 @@ def cmd_up(args: argparse.Namespace, ctx: Context) -> int:
         raise rp.Refused(f"task {args.task} needs amendment 002 (image, llama.cpp and training pins) pinned first")
     if args.task == "m5" and args.b_star not in B_ARMS:
         raise rp.Refused("m5 needs --b-star B0 or B5, chosen on dev")
+    if args.task in (st.M4_ARM_D_ONLY, "m5") and not (ctx.root / MEDIAN_SEED_RECORD).exists():
+        raise rp.Refused(f"task {args.task} merges the median seed: {MEDIAN_SEED_RECORD.as_posix()} must be on main "
+                         "first (scripts/median_seed.py)")  # fmt: skip
     inputs: dict[str, Path] = {}
     if _takes_inputs(args.task, args.b_star):
         missing = sorted(f"c{s}.tgz" for s in st.SEEDS if f"c{s}.tgz" not in _adapter_record(ctx))

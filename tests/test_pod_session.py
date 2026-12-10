@@ -274,10 +274,17 @@ class FakePod:
         return handler
 
 
+def record_median_seed(ctx: pod.Context) -> None:
+    path = ctx.root / pod.MEDIAN_SEED_RECORD
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(json.dumps({"seed": 13}), encoding="utf-8")
+
+
 def test_m5_needs_b_star(world, tmp_path: Path) -> None:
     ctx, clock, _, _ = world
     pin_amendment_002(ctx)
     keep_adapters(ctx)
+    record_median_seed(ctx)
     ctx.http = FakePod(clock, tmp_path / "inbox").http(ctx)
     assert up(ctx, task="m5", session="m5-1") == 2
     assert up(ctx, "--b-star", "B5", task="m5", session="m5-1") == 0
@@ -822,6 +829,7 @@ def test_heldout_answers_go_to_the_private_store(world, tmp_path: Path) -> None:
     ctx, clock, _, _ = world
     pin_amendment_002(ctx)
     keep_adapters(ctx)
+    record_median_seed(ctx)
     ctx.http = FakePod(clock, tmp_path / "inbox").http(ctx)
     assert up(ctx, "--b-star", "B5", task="m5", session="m5-1") == 0
     ctx.http = lambda method, url, token, body, timeout: ok(tgz({"m5.json": b"{}"}))
@@ -1116,3 +1124,43 @@ def test_rehearsal_session_three_end_to_end_with_no_manual_step(world, tmp_path:
     assert "PUSH INPUTS NOW" not in out and "INPUTS MISSING" not in out and "WARNING" not in out
     assert TOKEN not in out and KEY not in out and TOKEN not in all_written_text(ctx.root)
     print(out)  # the rehearsal's transcript (`pytest -rP` shows it; kept in the verification log's evidence)
+
+
+def test_arm_d_only_session_needs_the_median_seed_record_before_any_create(world, tmp_path: Path, capsys) -> None:
+    ctx, clock, read_state, _ = world
+    session_three(ctx, clock, tmp_path)
+    assert up(ctx, task="m4s3d", session="m4s3d-1") == 2
+    assert "merges the median seed: results/m4/median_seed.json must be on main first" in capsys.readouterr().out
+    assert ["pod", "create"] not in calls_of(read_state) and not (ctx.gpu_dir / "m4s3d-1.json").exists()
+
+
+def test_rehearsal_arm_d_only_session_end_to_end_with_no_manual_step(world, tmp_path: Path, capsys) -> None:
+    """Owner decision N (2, 3): session m4s3d's laptop side, `up` -> inputs -> `wait` -> `fetch` -> `down` -> `proof`,
+    with the commands a session runs, against the fake runpodctl and a fake pod that hands back the server logs.
+    The job's own side runs for real in tests/test_arm_d.py."""
+    ctx, clock, read_state, _ = world
+    fake = session_three(ctx, clock, tmp_path, boot_s=180, work_s=1500)
+    record_median_seed(ctx)
+    inner = fake.http(ctx)
+
+    def http(method, url, token, body, timeout):
+        if url.endswith("/results.tgz") and fake.phase == "done":
+            return ok(tgz({"m4s3d.json": b'{"steps": "done"}', "logs/llama-d.log": b"load_tensors: offloaded 37/37"}))
+        return inner(method, url, token, body, timeout)
+
+    ctx.http = http
+    assert up(ctx, task="m4s3d", session="m4s3d-1") == 0  # --max-hours 1, as approved
+    assert pod.main(["wait", "--session", "m4s3d-1", "--every-s", "30", "--timeout-s", "3600"], ctx) == 0
+    assert pod.main(["fetch", "--session", "m4s3d-1"], ctx) == 0
+    assert pod.main(["down", "--session", "m4s3d-1"], ctx) == 0
+    assert pod.main(["proof"], ctx) == 0
+    assert fake.done == ["data", "inputs", "eval"] and fake.phase == "done"
+    assert len([c for c in fake.calls if c[0] == "PUT"]) == 3
+    fetched = ctx.root / "results" / "pod" / "m4s3d-1"
+    assert (fetched / "logs" / "llama-d.log").read_text(encoding="utf-8").startswith("load_tensors")
+    record = json.loads((ctx.gpu_dir / "m4s3d-1.json").read_text(encoding="utf-8"))
+    assert record["task"] == "m4s3d" and record["max_hours"] == 1
+    assert read_state()["pods"] == [] and read_state()["volumes"] == []
+    out = capsys.readouterr().out
+    assert "PUSH INPUTS NOW" not in out and "INPUTS MISSING" not in out and TOKEN not in out
+    print(out)

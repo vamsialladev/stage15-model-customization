@@ -38,7 +38,8 @@ from s15.pod.steps import check_args
 
 REPO_URL = "https://github.com/vamsialladev/stage15-model-customization.git"
 POD_DIR = "/s15"
-TASKS = ("probe", "m4", "m4s1", "m4s2a", "m4s2b", "m4s3", "m5")  # m4s*: M4 in four sessions (ADR 0019)
+# m4s*: M4 in four sessions (ADR 0019); m4s3d: session 3's arm D only (owner decision N, ADR 0023)
+TASKS = ("probe", "m4", "m4s1", "m4s2a", "m4s2b", "m4s3", "m4s3d", "m5")
 FILES = ("status", "info.txt", "setup.log", "pip.log", "job.log", "results.tgz", "selfdelete.log", "summary.json")
 # In-pod deadline (ADR 0018, owner decision G): at T-8 min the server stops the job, finalises out/summary.json, packs
 # results.tgz and waits up to 5 min for the laptop to fetch it; then the pod deletes itself. The watchdog stays.
