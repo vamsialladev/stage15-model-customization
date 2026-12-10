@@ -1,0 +1,40 @@
+{
+  "adapters": {},
+  "current": null,
+  "slice": null,
+  "slice_steps": [],
+  "started_utc": "2026-12-10T21:43:24Z",
+  "steps": [
+    {
+      "arm": "",
+      "seconds": 24.7,
+      "step": "data"
+    },
+    {
+      "arm": "",
+      "seconds": 122.0,
+      "step": "inputs"
+    },
+    {
+      "arm": "",
+      "seconds": 238.0,
+      "step": "merge_quantize"
+    },
+    {
+      "arm": "D",
+      "eval_s": 120.8,
+      "per_request_s": 0.276,
+      "requests": 438,
+      "seconds": 131.1,
+      "server_start_s": 5.0,
+      "step": "eval"
+    },
+    {
+      "arm": "D",
+      "seconds": 157.2,
+      "step": "latency"
+    }
+  ],
+  "task": "m4s3d",
+  "updated_utc": "2026-12-10T21:54:37Z"
+}

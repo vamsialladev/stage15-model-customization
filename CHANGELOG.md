@@ -98,6 +98,10 @@ All notable changes to this project are documented here. The format follows
   `scripts/median_seed.py` (C13 from the scored dev runs, `results/m4/median_seed.json`). C's dev runs from `m4s3r2`
   scored with the repo's scorer (`results/reports/m4s3r2-C-dev.md`): they match the pod's counts. M4 cap amended to
   $10.27 for the approved arm-D-only session.
+- Arm D measured (session `m4s3d-2`, 2026-12-10; the first create, `m4s3d`, was refused for lack of L4 stock): the
+  Q4_K_M merge of C13 on llama.cpp's CUDA build, 37/37 layers and the CUDA buffers on the GPU by the server's own log;
+  dev_main joint exact 269/300 (`results/reports/m4s3d-D-dev.md`, scorer = pod); latency on 4 CPU threads p50 1.47 s,
+  p95 2.09 s with llama-server's default prompt cache (cold request 5.5 s). $0.2001; 0 pods, 0 volumes after.
 - Session 3's cost from RunPod's bill: $2.71 (about 3.9 h of GPU, so the in-pod deadline ended the pod); ledger
   correction entry; M4 cap amended $8 → $8.87 from the GPU reserve for the approved re-run (owner, 2026-12-09).
 - `wait` survives runpodctl errors and laptop sleep (ADR 0021, owner, 2026-12-09): any runpodctl error is tried
