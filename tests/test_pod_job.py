@@ -107,15 +107,23 @@ def test_builds_are_found_with_their_own_libraries(tmp_path: Path) -> None:
 
 
 class FakeServer:
+    """Logs as llama.cpp b13006 does: the load lines only with `--verbosity 4` (verification row 99)."""
+
     started: ClassVar[list[list[str]]] = []
+    kept: ClassVar[list[Path | None]] = []
     cuda_layers = "37/37"
 
-    def __init__(self, command, health_url, log_path, timeout_s=1500, env=None) -> None:
+    def __init__(self, command, health_url, log_path, timeout_s=1500, env=None, keep=None) -> None:
         FakeServer.started.append(command)
+        FakeServer.kept.append(keep)
         self.log_path, self.load_s, self.stopped = log_path, 1.0, False
         log_path.parent.mkdir(parents=True, exist_ok=True)
-        layers = FakeServer.cuda_layers if "99" in command else "0/37"
-        log_path.write_text(f"load_tensors: offloaded {layers} layers to GPU\n", encoding="utf-8")
+        text = "main: server is listening\n"
+        if "--verbosity" in command and int(command[command.index("--verbosity") + 1]) >= 4:
+            layers = FakeServer.cuda_layers if "99" in command else "0/37"
+            text += f"load_tensors: offloaded {layers} layers to GPU\n"
+            text += "load_tensors:        CUDA0 model buffer size =  2103.45 MiB\n"
+        log_path.write_text(text, encoding="utf-8")
 
     def stop(self) -> None:
         self.stopped = True
@@ -126,13 +134,16 @@ def fake_tools(tmp_path: Path) -> pod_job.Llama:
 
 
 def test_arm_d_servers(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    FakeServer.started, FakeServer.cuda_layers = [], "37/37"
+    FakeServer.started, FakeServer.kept, FakeServer.cuda_layers = [], [], "37/37"
     monkeypatch.setattr(pod_job, "Server", FakeServer)
     monkeypatch.setattr(pod_job, "llama", lambda work: fake_tools(tmp_path))
     monkeypatch.setattr(pod_job, "pod_cpus", lambda: list(range(16)))
-    _, backend = pod_job.d_quality_server(tmp_path, "d")
+    monkeypatch.setattr(pod_job, "pod_cpu_share", lambda: 16)
+    out = tmp_path / "out"
+    _, backend = pod_job.d_quality_server(tmp_path, out, "d")
     assert backend == "cuda" and FakeServer.started[-1][0] == str(tmp_path / "cuda-server")
-    pod_job.llama_server(tmp_path, "lat", "cpu4")
+    assert FakeServer.kept[-1] == out / "logs" / "d.log"  # the server's log comes back with the results
+    pod_job.llama_server(tmp_path, out, "lat", "cpu4")
     cmd = FakeServer.started[-1]
     assert cmd[:3] == ["taskset", "-c", "0,1,2,3"] and cmd[cmd.index("-t") + 1] == "4"
     assert cmd[3] == str(tmp_path / "cpu-server") and cmd[cmd.index("-ngl") + 1] == "0"
@@ -141,14 +152,69 @@ def test_arm_d_servers(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
 def test_arm_d_falls_back_to_the_cpu_build_when_cuda_misses_the_gpu(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    FakeServer.started, FakeServer.cuda_layers = [], "0/37"  # the CUDA build started but put no layer on the GPU
+    FakeServer.started, FakeServer.kept, FakeServer.cuda_layers = [], [], "0/37"  # started, no layer on the GPU
     monkeypatch.setattr(pod_job, "Server", FakeServer)
     monkeypatch.setattr(pod_job, "llama", lambda work: fake_tools(tmp_path))
-    monkeypatch.setattr(pod_job, "pod_cpus", lambda: list(range(8)))
-    _, backend = pod_job.d_quality_server(tmp_path, "d")
+    monkeypatch.setattr(pod_job, "pod_cpus", lambda: list(range(48)))
+    monkeypatch.setattr(pod_job, "pod_cpu_share", lambda: 8)  # 48 visible, a quota of 8 (session m4s3r2's guess)
+    _, backend = pod_job.d_quality_server(tmp_path, tmp_path / "out", "d")
     assert backend == "cpu-all" and len(FakeServer.started) == 2
     cmd = FakeServer.started[-1]
     assert cmd[0] == str(tmp_path / "cpu-server") and cmd[cmd.index("-t") + 1] == "8"
+
+
+def test_arm_d_latency_refuses_a_pod_with_fewer_than_four_cpus_in_its_share(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    FakeServer.started = []
+    monkeypatch.setattr(pod_job, "Server", FakeServer)
+    monkeypatch.setattr(pod_job, "llama", lambda work: fake_tools(tmp_path))
+    monkeypatch.setattr(pod_job, "pod_cpus", lambda: list(range(48)))
+    monkeypatch.setattr(pod_job, "pod_cpu_share", lambda: 3)
+    with pytest.raises(RuntimeError, match="needs 4 CPUs; the pod's share is 3"):
+        pod_job.llama_server(tmp_path, tmp_path / "out", "lat", "cpu4")
+    assert FakeServer.started == []
+
+
+def test_pod_cpu_share_without_cgroup_files_is_the_visible_count(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(pod_job, "pod_cpus", lambda: list(range(12)))
+    monkeypatch.setattr(pod_job, "_read_or_none", lambda path: None)
+    assert pod_job.pod_cpu_share() == 12
+    files = {"/sys/fs/cgroup/cpu.max": "600000 100000"}
+    monkeypatch.setattr(pod_job, "_read_or_none", lambda path: files.get(path))
+    assert pod_job.pod_cpu_share() == 6
+
+
+def test_a_paced_endpoint_stops_before_a_request_that_cannot_fit(monkeypatch: pytest.MonkeyPatch) -> None:
+    class Slow(FakeArm):
+        def complete(self, messages, max_tokens) -> Completion:
+            return Completion("{}", 1, 1, 400.0, "stop")
+
+    paced = pod_job.Paced(Slow("D"), total=3, stop_at=1000.0)
+    paced.clock = lambda: 0.0
+    assert paced.name == "D" and paced.provider == "fake"  # everything else passes through
+    paced.complete([], 8)  # nothing measured yet: the first request goes
+    paced.complete([], 8)  # 2 left x 400 s = 800 s <= 1000 s
+    with pytest.raises(st.WontFinish, match="1 requests left"):
+        paced.clock = lambda: 700.0  # 1 x 400 s > 300 s left
+        paced.complete([], 8)
+
+    class WarmsUp(FakeArm):  # a slow first request (loading), then fast ones: the fastest decides, not the first
+        times: ClassVar[list[float]] = [400.0, 1.0, 1.0]
+
+        def complete(self, messages, max_tokens) -> Completion:
+            return Completion("{}", 1, 1, WarmsUp.times.pop(0), "stop")
+
+    warm = pod_job.Paced(WarmsUp("D"), total=3, stop_at=1000.0)
+    warm.clock = lambda: 0.0
+    warm.complete([], 8)
+    warm.complete([], 8)
+    warm.clock = lambda: 990.0  # 1 left x 1 s fits in 10 s; at the slowest (400 s) it would not
+    warm.complete([], 8)
+    monkeypatch.setenv("S15_DEADLINE_EPOCH", "5000")
+    assert pod_job.job_stop_at() == 5000 - pod_job.STOP_BEFORE_S
+    monkeypatch.delenv("S15_DEADLINE_EPOCH")
+    assert pod_job.job_stop_at() is None
 
 
 def test_arm_endpoints_stay_on_the_pod() -> None:

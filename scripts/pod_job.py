@@ -20,6 +20,7 @@ import os
 import subprocess
 import sys
 import tarfile
+import threading
 import time
 import urllib.request
 from concurrent.futures import ThreadPoolExecutor
@@ -33,7 +34,7 @@ from s15 import cases as cs  # noqa: E402
 from s15.arms.openai_compat import OpenAICompatArm  # noqa: E402
 from s15.data.fetch import fetch_all  # noqa: E402
 from s15.pod import steps as st  # noqa: E402
-from s15.pod.job import TASKS  # noqa: E402
+from s15.pod.job import STOP_BEFORE_S, TASKS  # noqa: E402
 from s15.runner import MAIN_SETS, messages_for, run_set, score_record  # noqa: E402
 from s15.tracing import tracer_to_file  # noqa: E402
 from s15.tracking import Run  # noqa: E402
@@ -105,8 +106,11 @@ class Server:
         log_path: Path,
         timeout_s: float = 1500,
         env: dict[str, str] | None = None,
+        keep: Path | None = None,
     ) -> None:
-        self.log_path = log_path
+        """keep: where a copy of the server's log goes in `out` (so it comes back with the results): the load
+        section as soon as the server answers, then on stop the load section plus warning, error and timing lines."""
+        self.log_path, self.keep, self._load_chars = log_path, keep, -1
         log_path.parent.mkdir(parents=True, exist_ok=True)
         self._log = log_path.open("w", encoding="utf-8")
         started = time.perf_counter()
@@ -114,16 +118,35 @@ class Server:
         while time.perf_counter() - started < timeout_s:
             if self.proc.poll() is not None:
                 self._tail()
+                self._keep_log()
                 raise RuntimeError(f"{command[0]} exited with {self.proc.returncode} before it was ready")
             try:
                 with urllib.request.urlopen(health_url, timeout=5):  # noqa: S310 (127.0.0.1)
                     self.load_s = round(time.perf_counter() - started, 1)
+                    self._log.flush()
+                    self._load_chars = len(self._read_log())
+                    self._keep_log()
                     log(f"{command[0]} ready after {self.load_s} s")
                     return
             except OSError:
                 time.sleep(5)
         self.stop()
         raise RuntimeError(f"{command[0]} not ready after {timeout_s} s")
+
+    def _read_log(self) -> str:
+        return self.log_path.read_text(encoding="utf-8", errors="replace")
+
+    def _keep_log(self) -> None:
+        """Never fails the step: a log copy that cannot be written is reported in job.log instead."""
+        if self.keep is None:
+            return
+        try:
+            full = self._read_log()
+            load = len(full) if self._load_chars < 0 else self._load_chars  # never answered: all of it is the load
+            self.keep.parent.mkdir(parents=True, exist_ok=True)
+            self.keep.write_text(st.server_log_to_keep(full, load), encoding="utf-8")
+        except OSError as exc:
+            log(f"  could not keep {self.log_path.name}: {type(exc).__name__}")
 
     def _tail(self) -> None:
         # the server's own log stays on the pod (it may echo requests); only error lines reach job.log
@@ -141,6 +164,7 @@ class Server:
             except subprocess.TimeoutExpired:
                 self.proc.kill()
         self._log.close()
+        self._keep_log()
         time.sleep(5)  # let the GPU memory go
 
 
@@ -229,38 +253,62 @@ def pod_cpus() -> list[int]:
     return list(range(os.cpu_count() or 1))
 
 
+def _read_or_none(path: str) -> str | None:
+    try:
+        return Path(path).read_text(encoding="utf-8").strip()
+    except OSError:
+        return None
+
+
+def pod_cpu_share() -> int:
+    """How many CPUs the pod may really use: its cgroup CPU quota, not the host's CPU count (`steps.cpu_share`).
+    Session m4s3r2's CPU fallback ran 48 threads and took minutes a request (verification row 99)."""
+    visible = len(pod_cpus())
+    return st.cpu_share(_read_or_none("/sys/fs/cgroup/cpu.max"), _read_or_none("/sys/fs/cgroup/cpu/cpu.cfs_quota_us"),
+                        _read_or_none("/sys/fs/cgroup/cpu/cpu.cfs_period_us"), visible)  # fmt: skip
+
+
 def d_gguf(work: Path) -> Path:
     return work / "gguf" / f"d-{st.GGUF_QUANT}.gguf"
 
 
-def llama_server(work: Path, name: str, backend: str) -> Server:
-    """backend: cuda (all layers on the GPU), cpu-all (every core), cpu4 (4 threads pinned to 4 cores: D latency)."""
-    tools, gguf, cpus = llama(work), str(d_gguf(work)), pod_cpus()
+def llama_server(work: Path, out: Path, name: str, backend: str) -> Server:
+    """backend: cuda (all layers on the GPU), cpu-all (every core of the pod's CPU share), cpu4 (4 threads pinned to
+    4 cores: D latency). Each server's log comes back in out/logs/ (owner decision N)."""
+    tools, gguf, cpus, share = llama(work), str(d_gguf(work)), pod_cpus(), pod_cpu_share()
+    log(f"llama.cpp {backend}: {share} CPUs in the pod's share of {len(cpus)} visible")
     if backend == "cuda":
-        cmd, env = st.llama_server_command(gguf, len(cpus), str(tools.cuda_server), gpu_layers=99), tools.cuda_env
+        cmd = st.llama_server_command(gguf, share, str(tools.cuda_server), gpu_layers=99,
+                                      verbosity=st.LLAMA_LOAD_LOG_VERBOSITY)  # fmt: skip
+        env = tools.cuda_env
     elif backend == "cpu-all":
-        cmd, env = st.llama_server_command(gguf, len(cpus), str(tools.cpu_server)), tools.cpu_env
+        cmd, env = st.llama_server_command(gguf, share, str(tools.cpu_server)), tools.cpu_env
     elif backend == "cpu4":
+        if share < st.D_LATENCY_THREADS:
+            raise RuntimeError(f"arm D latency needs {st.D_LATENCY_THREADS} CPUs; the pod's share is {share}")
         cmd = st.pin_cpus(st.llama_server_command(gguf, st.D_LATENCY_THREADS, str(tools.cpu_server)), cpus)
         env = tools.cpu_env
     else:
         raise ValueError(backend)
-    srv = Server(cmd, f"http://127.0.0.1:{st.LLAMA_PORT}/health", work / "logs" / f"{name}.log", 600, env)
+    srv = Server(cmd, f"http://127.0.0.1:{st.LLAMA_PORT}/health", work / "logs" / f"{name}.log", 600, env,
+                 keep=out / "logs" / f"{name}.log")  # fmt: skip
     if backend == "cuda":
-        layers = st.gpu_offload(srv.log_path.read_text(encoding="utf-8", errors="replace"))
-        if not layers or layers[0] != layers[1]:
+        ok, why = st.all_on_gpu(srv.log_path.read_text(encoding="utf-8", errors="replace"))
+        log(f"D: CUDA build load check: {why}")
+        if not ok:
             srv.stop()  # a CUDA build that cannot reach the GPU runs on the CPU without failing: not arm D on a GPU
-            raise RuntimeError(f"the CUDA build did not put every layer on the GPU ({layers})")
+            raise RuntimeError(f"the CUDA build did not put every layer on the GPU ({why})")
     return srv
 
 
-def d_quality_server(work: Path, name: str) -> tuple[Server, str]:
-    """Arm D's quality runs: the CUDA build first; the registered fallback is the CPU build on every core."""
+def d_quality_server(work: Path, out: Path, name: str) -> tuple[Server, str]:
+    """Arm D's quality runs: the CUDA build first; the registered fallback is the CPU build on the pod's CPU share,
+    stopped early by the pace check if it cannot finish before the job's stop time."""
     try:
-        return llama_server(work, name, "cuda"), "cuda"
+        return llama_server(work, out, name, "cuda"), "cuda"
     except RuntimeError as exc:
-        log(f"D: the CUDA build failed ({str(exc)[:200]}); registered fallback: the CPU build on every core")
-        return llama_server(work, f"{name}-cpu", "cpu-all"), "cpu-all"
+        log(f"D: the CUDA build failed ({str(exc)[:200]}); registered fallback: the CPU build on the pod's CPU share")
+        return llama_server(work, out, f"{name}-cpu", "cpu-all"), "cpu-all"
 
 
 def run_logged(cmd: list[str], log_path: Path, env: dict[str, str] | None = None) -> float:
@@ -291,8 +339,39 @@ def arm_for(arm: str) -> tuple[OpenAICompatArm, int]:
     raise ValueError(arm)
 
 
+def job_stop_at() -> float | None:
+    """When the pod's server stops this job (the in-pod deadline minus `STOP_BEFORE_S`, ADR 0018); None if unset."""
+    deadline = float(os.environ.get("S15_DEADLINE_EPOCH", "0") or 0)
+    return deadline - STOP_BEFORE_S if deadline > 0 else None
+
+
+class Paced:
+    """An endpoint that checks, before each request, that the requests left can still end before the job's stop
+    time at the fastest pace seen so far (`steps.check_pace`, owner decision N). Raises `steps.WontFinish`."""
+
+    def __init__(self, endpoint: Any, total: int, in_flight: int = 1, stop_at: float | None = None) -> None:
+        self.endpoint, self.left, self.in_flight = endpoint, total, in_flight
+        self.stop_at = job_stop_at() if stop_at is None else stop_at
+        self.fastest: float | None = None
+        self.clock = time.time
+        self._lock = threading.Lock()  # throughput sends requests from several threads
+
+    def __getattr__(self, name: str) -> Any:
+        return getattr(self.endpoint, name)
+
+    def complete(self, messages: list[dict[str, str]], max_tokens: int) -> Any:
+        with self._lock:
+            st.check_pace(self.fastest, self.left, self.in_flight, self.clock(), self.stop_at)
+        done = self.endpoint.complete(messages, max_tokens)
+        with self._lock:
+            self.left -= 1
+            self.fastest = done.latency_s if self.fastest is None else min(self.fastest, done.latency_s)
+        return done
+
+
 def evaluate(arm: str, sets: tuple[str, ...], repeats: int, data: Data, out: Path, task: str) -> dict[str, Any]:
-    endpoint, shots = arm_for(arm)
+    plain, shots = arm_for(arm)
+    endpoint: Any = Paced(plain, sum(len(data.get(s)) for s in sets) * repeats)
     examples = cs.examples(data.get("fewshot"))[:shots]
     run_id = f"{task}-{arm}"
     folder = out / "runs" / run_id
@@ -328,12 +407,13 @@ def timed_eval(srv: Server, p: st.Step, data: Data, out: Path, task: str) -> tup
 
 
 def throughput(arm: str, data: Data, in_flight: int, n: int = 120) -> dict[str, Any]:
-    endpoint, shots = arm_for(arm)
+    plain, shots = arm_for(arm)
     examples = cs.examples(data.get("fewshot"))[:shots]
     msgs = [messages_for("dev_main", c, examples) for c in data.get("dev_main")[:n]]
+    paced = Paced(plain, len(msgs), in_flight)
     started = time.perf_counter()
     with ThreadPoolExecutor(max_workers=in_flight) as pool:
-        done = list(pool.map(lambda m: endpoint.complete(m, 128), msgs))
+        done = list(pool.map(lambda m: paced.complete(m, 128), msgs))
     wall = time.perf_counter() - started
     ok = sum(1 for c in done if not c.error)
     return {"arm": arm, "in_flight": in_flight, "requests": len(done), "ok": ok, "wall_s": round(wall, 2),
@@ -575,13 +655,13 @@ def run_task(task: str, work: Path, out: Path, inbox: Path, b_star: str) -> dict
             entry["median_seed"] = seed
             entry["merge"] = merge_quantize(f"c{seed}", work)
         elif p.name == "eval" and p.arm == "D":
-            srv, entry["backend"] = d_quality_server(work, "llama-d")
+            srv, entry["backend"] = d_quality_server(work, out, "llama-d")
             try:
                 entry["eval"], timing = timed_eval(srv, p, data, out, task)
             finally:
                 srv.stop()
         elif p.name == "latency" and p.arm == "D":  # amendment 002: pod CPU, 4 threads pinned to 4 cores
-            srv = llama_server(work, "llama-d-latency", "cpu4")
+            srv = llama_server(work, out, "llama-d-latency", "cpu4")
             try:
                 entry["latency"] = throughput("D", data, 1, st.D_LATENCY_CASES)
                 entry["cpus"] = st.D_LATENCY_THREADS
@@ -615,7 +695,11 @@ def main(argv: list[str] | None = None) -> int:
     os.environ.setdefault("HF_HUB_DISABLE_TELEMETRY", "1")
     if set(MAIN_SETS) - {"dev_main", "dev_injection", "pii", *st.HELDOUT_SETS}:
         raise SystemExit("runner sets changed; check the plan")
-    report = run_task(args.task, args.work, args.out, args.inbox, args.b_star)
+    try:
+        report = run_task(args.task, args.work, args.out, args.inbox, args.b_star)
+    except st.WontFinish as exc:  # owner decision N: stop a step that cannot finish rather than run into the deadline
+        log(f"error: step stopped early, it cannot finish before the job's stop: {exc}")
+        return 1
     log(f"done: {len(report['steps'])} steps")
     return 0
 

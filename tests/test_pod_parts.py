@@ -486,6 +486,32 @@ def test_m4_sessions_keep_the_registered_order() -> None:
     assert set(steps.M4_SESSIONS) <= set(job.TASKS)
 
 
+def test_arm_d_only_session_is_session_three_from_the_merge_on() -> None:
+    """Owner decision N: m4s3d repeats nothing m4s3r2 measured and adds nothing; the merge needs its inputs."""
+    whole = [(s.name, s.arm) for s in steps.plan("m4")]
+    d_only = [(s.name, s.arm) for s in steps.plan(steps.M4_ARM_D_ONLY)]
+    assert d_only == [("data", ""), ("inputs", ""), ("merge_quantize", ""), ("eval", "D"), ("latency", "D")]
+    assert d_only[2:] == whole[whole.index(("merge_quantize", "")) :]
+    assert steps.M4_ARM_D_ONLY in job.TASKS and steps.M4_ARM_D_ONLY not in steps.M4_SESSIONS
+    assert steps.trained_in(steps.M4_ARM_D_ONLY) == []
+    assert not any(set(s.case_sets) & set(steps.HELDOUT_SETS) for s in steps.plan(steps.M4_ARM_D_ONLY))
+
+
+def test_the_median_seed_record_comes_from_the_scored_dev_runs() -> None:
+    """results/m4/median_seed.json (read by the pod in m4s3d and M5) equals a fresh scoring of m4s3r2's C runs."""
+    from scripts import median_seed
+
+    runs = [ROOT / "results" / "pod" / "m4s3r2" / "runs" / f"m4s3-C{s}" for s in steps.SEEDS]
+    rec = median_seed.record(runs, ROOT)
+    assert rec["seed"] == 13
+    assert {k: v["joint_exact"] for k, v in rec["dev_main"].items()} == {"C13": 270, "C42": 268, "C1234": 274}
+    committed = json.loads((ROOT / "results" / "m4" / "median_seed.json").read_text(encoding="utf-8"))
+    assert committed["seed"] == rec["seed"]
+    assert {k: v["joint_exact"] for k, v in committed["dev_main"].items()} == {"C13": 270, "C42": 268, "C1234": 274}
+    with pytest.raises(SystemExit, match="appears twice"):
+        median_seed.record(runs[:1] * 2, ROOT)
+
+
 def test_probe_is_a_measurement_not_the_job() -> None:
     """Owner decision G (c): the data step, then one timed slice of the registered LoRA config; nothing else."""
     assert [(s.name, s.arm) for s in steps.plan("probe")] == [("data", ""), ("train_slice", "C13")]

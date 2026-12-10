@@ -80,6 +80,10 @@ def plan(task: str, b_star: str = "") -> list[Step]:
         ]
     if task in M4_SESSIONS:
         return m4_session(task)
+    if task == M4_ARM_D_ONLY:  # owner decision N: session 3 from the merge on (C dev and throughput done in m4s3r2)
+        body = plan("m4")
+        start = next(i for i, s in enumerate(body) if s.name == "merge_quantize")
+        return [Step("data"), Step("inputs"), *body[start:]]
     if task == "m5":
         if b_star not in B_ARMS:
             raise ValueError("m5 needs --b-star B0 or B5 (chosen on dev before held-out)")
@@ -99,6 +103,9 @@ def plan(task: str, b_star: str = "") -> list[Step]:
 # each (owner, 2026-12-06: two seeds did not fit 4 h); 3 = the rest. Each session rebuilds and checks the data first;
 # session 3 takes the three adapters as inputs, checked by SHA-256.
 M4_SESSIONS = ("m4s1", "m4s2a", "m4s2b", "m4s3")
+# Session 3's arm D only (owner decision N, 2026-12-10). Its merge takes the median seed from
+# results/m4/median_seed.json, written on the laptop from C's scored dev runs (scripts/median_seed.py).
+M4_ARM_D_ONLY = "m4s3d"
 
 
 def m4_session(task: str) -> list[Step]:
@@ -179,12 +186,22 @@ def llama_release_url(name: str) -> str:
     return f"{LLAMA_CPP['repo']}/releases/download/{LLAMA_CPP['tag']}/{name}"
 
 
-def llama_server_command(gguf: str, threads: int, binary: str = "llama-server", gpu_layers: int = 0) -> list[str]:
+# llama.cpp b13006 (common/log.h, common/log.cpp, common/common.h at the pinned commit): the log threshold defaults to
+# 3 (`params.verbosity = 3`), and the library's INFO messages count as level 4 (`common_log_get_verbosity`: INFO ->
+# TRACE), so they are dropped. "offloaded N/M layers to GPU" and the model buffer sizes are such messages: the GPU
+# server must run with the threshold at 4 or the load log never says where the layers went (verification row 99).
+LLAMA_LOAD_LOG_VERBOSITY = 4
+
+
+def llama_server_command(
+    gguf: str, threads: int, binary: str = "llama-server", gpu_layers: int = 0, verbosity: int | None = None
+) -> list[str]:
     """One llama.cpp server on 127.0.0.1 with greedy-equivalent requests (temperature 0 is set per request)."""
     if threads < 1 or gpu_layers < 0:
         raise ValueError("threads >= 1 and gpu_layers >= 0")
-    return [binary, "-m", gguf, "--host", "127.0.0.1", "--port", str(LLAMA_PORT), "-t", str(threads),
-            "-ngl", str(gpu_layers), "-c", str(MAX_MODEL_LEN), "--jinja", "--seed", "0"]  # fmt: skip
+    cmd = [binary, "-m", gguf, "--host", "127.0.0.1", "--port", str(LLAMA_PORT), "-t", str(threads),
+           "-ngl", str(gpu_layers), "-c", str(MAX_MODEL_LEN), "--jinja", "--seed", "0"]  # fmt: skip
+    return cmd + (["--verbosity", str(verbosity)] if verbosity is not None else [])
 
 
 def pin_cpus(command: Sequence[str], available: Sequence[int], n: int = D_LATENCY_THREADS) -> list[str]:
@@ -207,6 +224,84 @@ def gpu_offload(server_log: str) -> tuple[int, int] | None:
     """(layers on the GPU, layers in all) from llama.cpp's load log; None if it never said."""
     found = _OFFLOAD.findall(server_log)
     return (int(found[-1][0]), int(found[-1][1])) if found else None
+
+
+# b13006 src/llama-model.cpp `load_tensors`: "%s: %12s model buffer size = %8.2f MiB", one line per buffer; a CUDA
+# device buffer is named CUDA<n> (ggml-cuda.cu: GGML_CUDA_NAME + device), its pinned host buffer CUDA_Host.
+_BUFFER = re.compile(r"(\S+) model buffer size =\s*([0-9.]+) MiB")
+_GPU_BUFFER = re.compile(r"CUDA[0-9]+")
+GPU_SHARE_MIN = 0.5  # the input layer always stays on the CPU (b13006); the GPU buffers must hold most of the model
+
+
+def model_buffers(server_log: str) -> dict[str, float]:
+    """Model buffer sizes in MiB by buffer name, from llama.cpp's load log (the last load if there are several)."""
+    found: dict[str, float] = {}
+    for name, mib in _BUFFER.findall(server_log):
+        found[name] = float(mib)
+    return found
+
+
+def all_on_gpu(server_log: str) -> tuple[bool, str]:
+    """Arm D on the GPU needs both: every layer offloaded, and CUDA device buffers holding most of the model's bytes.
+    The offload line alone is not enough: b13006 prints it from the requested layer count, whatever the device did."""
+    layers = gpu_offload(server_log)
+    if layers is None:
+        return False, "no 'offloaded N/M layers to GPU' line in the load log"
+    if layers[0] != layers[1]:
+        return False, f"offloaded {layers[0]}/{layers[1]} layers"
+    buffers = model_buffers(server_log)
+    gpu = sum(v for k, v in buffers.items() if _GPU_BUFFER.fullmatch(k))
+    total = sum(buffers.values())
+    if total <= 0 or gpu / total < GPU_SHARE_MIN:
+        return False, (f"offloaded {layers[0]}/{layers[1]} layers but the CUDA model buffers hold {gpu:.0f} of "
+                       f"{total:.0f} MiB")  # fmt: skip
+    return True, f"offloaded {layers[0]}/{layers[1]} layers; CUDA model buffers {gpu:.0f} of {total:.0f} MiB"
+
+
+def cpu_share(cpu_max: str | None, cfs_quota: str | None, cfs_period: str | None, visible: int) -> int:
+    """CPUs this pod may really use: the cgroup's CPU quota (v2 `cpu.max`, else v1 cfs quota/period) rounded down,
+    never more than the CPUs visible to the process and never less than 1. No quota: the visible count."""
+    if visible < 1:
+        raise ValueError("no visible CPUs")
+    quota = period = None
+    if cpu_max is not None:
+        parts = cpu_max.split()
+        if len(parts) == 2 and parts[0] != "max":
+            quota, period = float(parts[0]), float(parts[1])
+    elif cfs_quota is not None and cfs_period is not None and float(cfs_quota) > 0:
+        quota, period = float(cfs_quota), float(cfs_period)
+    if quota is None or not period:
+        return visible
+    return max(1, min(visible, int(quota // period)))
+
+
+class WontFinish(RuntimeError):
+    """A request loop that cannot end before the job's stop time, stopped early instead of running into it."""
+
+
+def check_pace(fastest_s: float | None, left: int, in_flight: int, now: float, stop_at: float | None) -> None:
+    """Even at the fastest time seen so far, the requests left must fit before the stop time; else stop now.
+    The fastest request is a lower bound, so this never stops a loop that could have finished."""
+    if stop_at is None or fastest_s is None or left <= 0:
+        return
+    needed = fastest_s * left / max(1, in_flight)
+    if now + needed > stop_at:
+        raise WontFinish(f"{left} requests left need at least {needed:.0f} s at the fastest seen ({fastest_s:.1f} s); "
+                         f"{max(0.0, stop_at - now):.0f} s left before the job's stop")  # fmt: skip
+
+
+# after the load: warning and error lines ("<time> W " / "<time> E ", common/log.cpp) and the timing lines; never
+# info or trace lines, where a request's text could appear
+_KEEP_AFTER_LOAD = re.compile(r"^\s*[0-9][0-9.]* [WE] |\b(?:prompt eval|eval|total) time =")
+
+
+def server_log_to_keep(full_log: str, load_chars: int) -> str:
+    """What comes back to the laptop from a llama.cpp server's log: the whole load section (written before the
+    server answered its first request: devices, layers, buffers, no request text), then only error, warning and
+    timing lines (the server may echo requests at a higher log level)."""
+    load, rest = full_log[:load_chars], full_log[load_chars:]
+    kept = [line for line in rest.splitlines() if _KEEP_AFTER_LOAD.search(line)]
+    return load + ("" if load.endswith("\n") or not load else "\n") + "".join(f"{line}\n" for line in kept)
 
 
 def quantize_command(binary: str, gguf_in: str, gguf_out: str, threads: int) -> list[str]:

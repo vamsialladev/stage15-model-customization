@@ -1,0 +1,21 @@
+{
+  "dev_main": {
+    "C1234": {
+      "joint_exact": 274,
+      "n": 300,
+      "run": "results/pod/m4s3r2/runs/m4s3-C1234"
+    },
+    "C13": {
+      "joint_exact": 270,
+      "n": 300,
+      "run": "results/pod/m4s3r2/runs/m4s3-C13"
+    },
+    "C42": {
+      "joint_exact": 268,
+      "n": 300,
+      "run": "results/pod/m4s3r2/runs/m4s3-C42"
+    }
+  },
+  "rule": "median of C's seeds on dev_main joint exact match; ties to the lower seed",
+  "seed": 13
+}

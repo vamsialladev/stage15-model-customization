@@ -90,6 +90,14 @@ All notable changes to this project are documented here. The format follows
 - M4 session 3 re-run record (`m4s3r`): failed, adapters not pushed (my error); torn down with proof; $0.7065.
 - M4 session 3 second re-run record (`m4s3r2`): C dev ×3, C throughput and the merge measured; arm D not measured
   (CUDA check failed, CPU fallback did not finish before the in-pod deadline); torn down with proof; $1.5780.
+- Arm D fix (ADR 0023, owner decision N, 2026-12-10): llama.cpp b13006 prints no model-loading lines at its default
+  log threshold, so the GPU server now runs with `--verbosity 4` and counts as on the GPU only with every layer
+  offloaded and the CUDA buffers holding most of the model; every llama.cpp server's log comes back in
+  `out/logs/` (load section, warnings, errors, timing; no request text); threads from the pod's cgroup CPU share; a
+  pace check stops any request loop that cannot finish before the job's stop. Session `m4s3d` (arm D only) and
+  `scripts/median_seed.py` (C13 from the scored dev runs, `results/m4/median_seed.json`). C's dev runs from `m4s3r2`
+  scored with the repo's scorer (`results/reports/m4s3r2-C-dev.md`): they match the pod's counts. M4 cap amended to
+  $10.27 for the approved arm-D-only session.
 - Session 3's cost from RunPod's bill: $2.71 (about 3.9 h of GPU, so the in-pod deadline ended the pod); ledger
   correction entry; M4 cap amended $8 → $8.87 from the GPU reserve for the approved re-run (owner, 2026-12-09).
 - `wait` survives runpodctl errors and laptop sleep (ADR 0021, owner, 2026-12-09): any runpodctl error is tried
