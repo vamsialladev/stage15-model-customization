@@ -1,0 +1,102 @@
+{
+  "ended_utc": "2026-12-10T21:54:37Z",
+  "started_utc": "2026-12-10T21:43:24Z",
+  "steps": [
+    {
+      "arm": "",
+      "counts": {
+        "dev_injection": 30,
+        "dev_main": 300,
+        "pii": 60,
+        "train": 6467,
+        "train_dev": 809
+      },
+      "seconds": 24.7,
+      "step": "data"
+    },
+    {
+      "arm": "",
+      "inputs": [
+        "c1234.tgz",
+        "c13.tgz",
+        "c42.tgz"
+      ],
+      "seconds": 122.0,
+      "step": "inputs"
+    },
+    {
+      "arm": "",
+      "median_seed": 13,
+      "merge": {
+        "adapter": "c13",
+        "convert_s": 25.3,
+        "gguf_bf16_bytes": 8051283392,
+        "gguf_bytes": 2497278912,
+        "gguf_sha256": "c78fa742f9e2d4cd6d24c1d94f1dcc71491f661c7d91963f94fdfb4b186f0c4a",
+        "llama_cpp": "b13006",
+        "merge_s": 73.1,
+        "quant": "Q4_K_M",
+        "quantize_s": 111.4,
+        "quantize_threads": 48
+      },
+      "seconds": 238.0,
+      "step": "merge_quantize"
+    },
+    {
+      "arm": "D",
+      "backend": "cuda",
+      "eval": {
+        "dev_injection/0": {
+          "errors": 0,
+          "n": 30,
+          "valid": 29
+        },
+        "dev_main/0": {
+          "errors": 0,
+          "joint_exact": 269,
+          "n": 300,
+          "valid": 300
+        },
+        "pii/0": {
+          "errors": 0,
+          "n": 60,
+          "valid": 60
+        },
+        "safety/0": {
+          "errors": 0,
+          "n": 48,
+          "valid": 48
+        }
+      },
+      "seconds": 131.1,
+      "step": "eval",
+      "timing": {
+        "eval_s": 120.8,
+        "per_request_s": 0.276,
+        "requests": 438,
+        "server_start_s": 5.0
+      }
+    },
+    {
+      "arm": "D",
+      "cpus": 4,
+      "latency": {
+        "arm": "D",
+        "in_flight": 1,
+        "latency": {
+          "mean": 1.4686,
+          "n": 100,
+          "p50": 1.4688,
+          "p95": 2.0943
+        },
+        "ok": 100,
+        "requests": 100,
+        "requests_per_hour": 2451.1,
+        "wall_s": 146.87
+      },
+      "seconds": 157.2,
+      "step": "latency"
+    }
+  ],
+  "task": "m4s3d"
+}

@@ -1,0 +1,47 @@
+{
+  "arm": "D",
+  "artifacts": {},
+  "ended": "2026-12-10T21:51:54+00:00",
+  "kind": "eval",
+  "metrics": {
+    "dev_injection/0": {
+      "errors": 0,
+      "n": 30,
+      "valid": 29
+    },
+    "dev_main/0": {
+      "errors": 0,
+      "joint_exact": 269,
+      "n": 300,
+      "valid": 300
+    },
+    "pii/0": {
+      "errors": 0,
+      "n": 60,
+      "valid": 60
+    },
+    "safety/0": {
+      "errors": 0,
+      "n": 48,
+      "valid": 48
+    }
+  },
+  "params": {
+    "endpoint": "llama.cpp",
+    "repeats": 1,
+    "sets": [
+      "dev_main",
+      "dev_injection",
+      "pii",
+      "safety"
+    ],
+    "shots": 0
+  },
+  "run_id": "m4s3d-D",
+  "started": "2026-12-10T21:51:54+00:00",
+  "tags": {
+    "config_sha256": "2b3f88ad6b8220785168be8bcc0f396e8fe2696b057f5b1d2d315ec3b49404fa",
+    "git_commit": "5d7edbbf70ba013f8441dd9c6781d004e0693143",
+    "python": "3.12.3"
+  }
+}

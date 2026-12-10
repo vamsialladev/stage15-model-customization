@@ -1,6 +1,6 @@
 # Session handoff
 
-> Stage 15 of a simulated hotel-group engagement. Updated 2026-12-09.
+> Stage 15 of a simulated hotel-group engagement. Updated 2026-12-10.
 
 > **Open the next Stage 15 session in `C:\projects\project1\stage15-model-customization`, not the parent folder.**
 > Claude Code loads `.claude/settings.json` (the hook that blocks sed, awk and heredocs, ADR 0019) only from the
@@ -16,6 +16,7 @@
 | 3 | **Base model** Qwen3-4B-Instruct-2507 (Apache-2.0), ADR 0001. Alternative: Phi-4-mini (MIT) | Keep Qwen3-4B | Shapes everything after |
 | 4 | **Volumes for the cost line** (an assumption): 100 / 300 / 1,000 guest messages per property per day; decision at 2 properties, base | Keep, and read the break-even volume in the memo rather than the scenario | Business assumption |
 | 5 | **Phase 3 approval**: M3 API baseline ≤ $0.50, M4 GPU ≤ $8 (starting with a ≤ 1 h probe, about $0.40–0.70), M5 held-out ≤ $4 GPU + $0.50 API, inside GPU $20 / API $2 | Approve M3 and the M4 probe first. Then set three keys with the hidden-prompt script (`RUNPOD_API_KEY`, `S15_POD_TOKEN -Generate`, `ANTHROPIC_API_KEY`); I fetch the pinned `runpodctl`, run `pod.py preflight`, and start nothing else | Spend |
+| O | **How to report arm D's CPU latency** (verification row 102). llama-server reuses the cached prompt prefix by default: 99 of 100 latency requests evaluated about 19 new tokens, because the ~360-token system prompt is shared. Measured: p50 1.47 s, p95 2.09 s warm; the one cold request 5.5 s. Nothing registered says caching on or off | Report the measured warm numbers as the result (a real deployment with one fixed system prompt gets this reuse), state the server default next to them, and show the cold request as a single observation, not a percentile. Before the memo, I check at $0 (from vLLM's pinned source) whether arm C's server had prefix caching on too, and say so in the comparison | It changes a headline number in the decision memo |
 | 7 | **Teardown backstop.** RunPod has no time-to-live on a pod; the watchdog runs on your laptop and holds it awake. If the laptop is off at the deadline, the pod bills until the next `down` | Accept for sessions ≤ 4 h that I start while you are reachable; check RunPod's billing page after each session | Spend risk |
 
 ## Status in one line
@@ -49,7 +50,11 @@ check failed, CPU fallback too slow; the in-pod deadline stopped the job); 0 pod
 owner (decision N). Decision N approved 2026-12-10: C's runs scored by the repo's scorer (they match the pod's
 counts; median seed C13); the $0 fix (ADR 0023: llama.cpp b13006 prints no load lines at its default log level, so
 the old check could never pass); then one arm-D-only session `m4s3d` (≤ 1 h, ≤ $0.69; M4 cap $10.27, GPU ≤ $11.85).
-Spend in the ledger: **GPU $11.1632 of $20 (M4 $9.4042 of $10.27), API $0.1335 of $2**.
+**Arm D measured** (2026-12-10, `m4s3d-2`, after one create refused for lack of L4 stock): on the GPU (37/37 layers,
+CUDA0 2376 of 2680 MiB, from the server's own log), dev_main joint exact 269/300 (89.7%, scorer = pod), latency on 4
+CPU threads p50 1.47 s, p95 2.09 s with llama-server's default prompt cache (cold request 5.5 s; decision O); 0 pods,
+0 volumes; $0.2001. **M4's sessions are done.** M5 (held-out, once) is not approved yet.
+Spend in the ledger: **GPU $11.3637 of $20 (M4 $9.6047 of $10.27), API $0.1335 of $2**.
 
 ## Done
 
