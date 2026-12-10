@@ -1,0 +1,67 @@
+{
+  "adapters": {},
+  "current": {
+    "arm": "D",
+    "started_utc": "2026-12-10T00:13:13Z",
+    "step": "eval"
+  },
+  "slice": null,
+  "slice_steps": [],
+  "started_utc": "2026-12-09T23:41:42Z",
+  "steps": [
+    {
+      "arm": "",
+      "seconds": 22.1,
+      "step": "data"
+    },
+    {
+      "arm": "",
+      "seconds": 142.0,
+      "step": "inputs"
+    },
+    {
+      "arm": "C13",
+      "eval_s": 366.2,
+      "per_request_s": 0.836,
+      "requests": 438,
+      "seconds": 502.0,
+      "server_start_s": 130.0,
+      "step": "eval"
+    },
+    {
+      "arm": "C42",
+      "eval_s": 363.9,
+      "per_request_s": 0.831,
+      "requests": 438,
+      "seconds": 434.6,
+      "server_start_s": 65.0,
+      "step": "eval"
+    },
+    {
+      "arm": "C1234",
+      "eval_s": 363.5,
+      "per_request_s": 0.83,
+      "requests": 438,
+      "seconds": 419.3,
+      "server_start_s": 50.0,
+      "step": "eval"
+    },
+    {
+      "arm": "C13",
+      "seconds": 180.2,
+      "server_start_s": 50.0,
+      "step": "throughput"
+    },
+    {
+      "arm": "",
+      "seconds": 191.5,
+      "step": "merge_quantize"
+    }
+  ],
+  "stopped": {
+    "at_utc": "2026-12-10T01:52:55Z",
+    "reason": "in-pod deadline: job stopped 8 min before it"
+  },
+  "task": "m4s3",
+  "updated_utc": "2026-12-10T00:13:13Z"
+}

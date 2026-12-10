@@ -16,6 +16,7 @@
 | 3 | **Base model** Qwen3-4B-Instruct-2507 (Apache-2.0), ADR 0001. Alternative: Phi-4-mini (MIT) | Keep Qwen3-4B | Shapes everything after |
 | 4 | **Volumes for the cost line** (an assumption): 100 / 300 / 1,000 guest messages per property per day; decision at 2 properties, base | Keep, and read the break-even volume in the memo rather than the scenario | Business assumption |
 | 5 | **Phase 3 approval**: M3 API baseline ≤ $0.50, M4 GPU ≤ $8 (starting with a ≤ 1 h probe, about $0.40–0.70), M5 held-out ≤ $4 GPU + $0.50 API, inside GPU $20 / API $2 | Approve M3 and the M4 probe first. Then set three keys with the hidden-prompt script (`RUNPOD_API_KEY`, `S15_POD_TOKEN -Generate`, `ANTHROPIC_API_KEY`); I fetch the pinned `runpodctl`, run `pod.py preflight`, and start nothing else | Spend |
+| N | **Arm D after `m4s3r2`** (verification rows 98–99). C dev ×3, C throughput and the merge are measured; arm D is not: the CUDA build failed its all-layers-on-GPU check (cause unknown, the llama-server log stayed on the pod) and the CPU fallback answered 2 of 10 cases in 1.6 h. M4 has $0.1758 left of $9.58; GPU $8.84 of $20 left | **$0 fix first**: save the llama-server logs into the fetched results; test `gpu_offload` against `b13006`'s real load log (and log level); give the CPU fallback a time check that stops it early when it cannot finish, and its threads from the pod's CPU quota; tests, planted bugs, rehearsal. **Then one D-only session** (data, inputs c13 only, merge, D dev, D latency; about 0.4 h planned, ≤ 1 h, ≤ $0.69), with a new M4 amendment from the reserve. Not started without you | Spend, and how arm D's fallback is registered |
 | 7 | **Teardown backstop.** RunPod has no time-to-live on a pod; the watchdog runs on your laptop and holds it awake. If the laptop is off at the deadline, the pod bills until the next `down` | Accept for sessions ≤ 4 h that I start while you are reachable; check RunPod's billing page after each session | Spend risk |
 
 ## Status in one line
@@ -43,13 +44,16 @@ worked in session 3. **Session 3 lost** (2026-12-09): the laptop slept and hiber
 0 pods, 0 volumes after (decision L). RunPod billed it $2.71 (about 3.9 h of GPU): the in-pod deadline ended the pod.
 Re-run approved (owner, 2026-12-09; M4 cap amended to $8.87 from the reserve). **The re-run `m4s3r` failed through
 my error** (I never pushed the adapters); 0 pods, 0 volumes after. Decision M: `up` now pushes them itself (ADR 0022),
-then one more re-run (M4 cap $9.58). Spend in the ledger: **GPU $9.5852 of $20 (M4 $7.8262 of $9.58), API $0.1335
-of $2**.
+then one more re-run (M4 cap $9.58). **Re-run `m4s3r2`** (2026-12-09): `up` pushed the adapters itself; C dev ×3
+(dev_main joint exact 270, 268, 274 of 300, pod counts), C throughput and the merge done; **arm D not measured** (CUDA
+check failed, CPU fallback too slow; the in-pod deadline stopped the job); 0 pods, 0 volumes; $1.5780. Stopped for the
+owner (decision N). Spend in the ledger: **GPU $11.1632 of $20 (M4 $9.4042 of $9.58), API $0.1335 of $2**.
 
 ## Done
 
 | Date | What |
 |---|---|
+| 2026-12-09 | Session 3 second re-run `m4s3r2` (decision M) after PR #27 merged on green: on mains, watchdog "started" before the create, `up` pushed all three adapters with no manual step; C13, C42, C1234 dev eval, C13 throughput and the Q4_K_M merge done by 00:13 UTC; arm D's CUDA check failed and its CPU fallback did not finish; the in-pod deadline stopped the job; `wait` saved, fetched and tore down; 0 pods, 0 volumes; $1.5780. Failed as a session, so stopped with no retry (decision N) |
 | 2026-12-09 | Owner (decision M, approved 2026-12-09): the $0 fix (ADR 0022): `up` checks the adapters on the laptop before creating anything, then waits for the pod and pushes them itself; `wait` prints "PUSH INPUTS NOW" and fails loudly after 5 minutes if any is missing; tests, 11 planted bugs and a $0 end-to-end rehearsal against the fake runpodctl and a fake pod (no manual step). Then one more session 3 re-run: one L4, ≤ 2.5 h, ≤ $1.75, M4 cap amended to $9.58, GPU ≤ $11.34; repo tooling only; on mains; if it fails for any reason, stop (no retries without the owner). The `awk` slip is in verification row 96 |
 | 2026-12-09 | Session 3 re-run `m4s3r` (approved 2026-12-09) after PR #25 merged on green: on mains, watchdog "started" before the create, pod reached at 8 s, data 22.7 s; I never pushed the adapters, so the job failed after waiting 1 h; `wait` saved logs, fetched and tore down; 0 pods, 0 volumes; $0.7065. Stopped for the owner (decision M). A second `awk` slip logged (row 96) |
 | 2026-12-09 | Owner (decision L answered 2026-12-09): RunPod's Billing Explorer shows session 3 at **$2.71** ($2.667 GPU + $0.043 storage) and 2026-12-08 at $2.715 (= 2a + 2b). The ledger now holds the bill (entry `m4s3-billing`, −$4.6428); about 3.9 h of GPU proves the in-pod deadline ended the pod. Re-run of session 3 approved: one L4 Secure Cloud, ≤ 2.5 h, ≤ $1.75, from the reserve; M4 cap amended $8 → $8.87 (`docs/spend.md`); only on mains power, lid open, with the ADR 0021 fixes, after the teardown-proof line is committed |
