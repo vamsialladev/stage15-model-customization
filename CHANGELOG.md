@@ -88,6 +88,8 @@ All notable changes to this project are documented here. The format follows
   teardown. A $0 end-to-end rehearsal (`up` → inputs → `wait` → `fetch` → `down` → `proof`) against the fake
   runpodctl and a fake pod. 7 tests, 11 planted bugs (99 in all). M4 cap amended to $9.58 for the approved re-run.
 - M4 session 3 re-run record (`m4s3r`): failed, adapters not pushed (my error); torn down with proof; $0.7065.
+- M4 session 3 second re-run record (`m4s3r2`): C dev ×3, C throughput and the merge measured; arm D not measured
+  (CUDA check failed, CPU fallback did not finish before the in-pod deadline); torn down with proof; $1.5780.
 - Session 3's cost from RunPod's bill: $2.71 (about 3.9 h of GPU, so the in-pod deadline ended the pod); ledger
   correction entry; M4 cap amended $8 → $8.87 from the GPU reserve for the approved re-run (owner, 2026-12-09).
 - `wait` survives runpodctl errors and laptop sleep (ADR 0021, owner, 2026-12-09): any runpodctl error is tried

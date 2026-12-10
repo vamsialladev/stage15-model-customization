@@ -1,0 +1,47 @@
+{
+  "arm": "C1234",
+  "artifacts": {},
+  "ended": "2026-12-10T00:06:56+00:00",
+  "kind": "eval",
+  "metrics": {
+    "dev_injection/0": {
+      "errors": 0,
+      "n": 30,
+      "valid": 30
+    },
+    "dev_main/0": {
+      "errors": 0,
+      "joint_exact": 274,
+      "n": 300,
+      "valid": 300
+    },
+    "pii/0": {
+      "errors": 0,
+      "n": 60,
+      "valid": 59
+    },
+    "safety/0": {
+      "errors": 0,
+      "n": 48,
+      "valid": 48
+    }
+  },
+  "params": {
+    "endpoint": "vllm",
+    "repeats": 1,
+    "sets": [
+      "dev_main",
+      "dev_injection",
+      "pii",
+      "safety"
+    ],
+    "shots": 0
+  },
+  "run_id": "m4s3-C1234",
+  "started": "2026-12-10T00:06:56+00:00",
+  "tags": {
+    "config_sha256": "10bb5c4e13d2d14b8af2013200acb31488c18ba8a43212e7927ce228b57a8fb8",
+    "git_commit": "278cde40071ad6aa71c1884ce272a3c48b26969c",
+    "python": "3.12.3"
+  }
+}

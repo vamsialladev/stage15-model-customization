@@ -1,7 +1,7 @@
 # M4 plan: time and cost, extrapolated from probe-3c
 
-> A plan, not a result. Sessions 1, 2a and 2b were approved and are done; session 3 was lost and its re-run
-> approved (2026-12-09, ≤ 2.5 h, ≤ $1.75). Computed
+> A plan, not a result. Sessions 1, 2a and 2b were approved and are done; session 3 was lost; its first re-run
+> failed (my error) and its second measured everything but arm D (2026-12-09). Computed
 > by `s15.pod.m4plan.estimate` (tested in `tests/test_m4plan.py`) from the probe-3c slice
 > (`results/pod/probe-3c/summary.json`), 2026-12-06; measured sessions below.
 
@@ -164,11 +164,26 @@ The re-run `m4s3r` (pod `uu8yyiux3lhnob`, commit `16cb308`) failed through my er
 answering 8 s after boot, then the job waited 1 h for adapters I never pushed (verification rows 94–95). $0.7065;
 nothing measured beyond the data step. Another try needs the owner's approval (handoff decision M).
 
+The second re-run `m4s3r2` (pod `j3bllfobsnxxdv`, commit `278cde4`, decision M; verification rows 98–99), measured
+against the 1.29 h plan:
+
+| Step | Measured |
+|---|---|
+| Boot to the pod answering | 177 s after boot (created 23:35:55, answered 23:44:28 UTC) |
+| Data | 22 s |
+| Inputs (3 adapters pushed by `up`, checked on the pod) | 142 s |
+| C13 / C42 / C1234 dev eval | 502 / 435 / 419 s; vLLM start 130 / 65 / 50 s; 0.836 / 0.831 / 0.830 s a request |
+| C13 throughput | 180 s (start 50 s) |
+| llama.cpp downloads and checks; merge to GGUF Q4_K_M (2.50 GB) | 21 s; 166 s (step 192 s) |
+| Arm D dev | **failed**: CUDA build check found no offload line; the CPU fallback answered 2 of 10 cases in 1.6 h |
+| Arm D latency | not reached |
+
+Everything up to the merge took 0.53 h from the job's start, inside the plan. Arm D's quality run is what the plan
+could not cover: the CPU fallback was never timed and runs at minutes a case on this pod. $1.5780 (2.29 h).
+
 ## Still unknown
 
-- vLLM start-up and time per request with 3 LoRA adapters (session 1 measured the base model only).
-- Arm D: llama.cpp downloads, merge, GGUF conversion and quantize times; quality run on the CUDA build; latency on 4
-  pinned CPU cores: assumed, never run on a pod.
-- Pushing three 122.5 MB adapters to the pod (session 3; the fetch of one took about 35 s).
+- Arm D: quality run on the CUDA build (its offload check failed in `m4s3r2`, cause unknown); the CPU fallback's real
+  speed with a sane thread count; latency on 4 pinned CPU cores.
 - The full 809-row dev pass on its own: inside the training step, not timed separately.
 - Boot time varies with the image cache: 22–24 s in probe-3c and session 1, about 7.5 min in probe-3b.

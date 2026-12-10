@@ -1323,3 +1323,4 @@
 {"at": "2026-12-09T14:47:34+00:00", "kind": "gpu", "micros": 7352800, "note": "NVIDIA L4 0.69/h", "step": "m4s3"}
 {"at": "2026-12-09T18:24:46+00:00", "kind": "gpu", "micros": -4642800, "note": "RunPod Billing Explorer (owner, 2026-12-09): session 3 billed 2.71 (2.667 GPU + 0.043 storage); replaces the 7.3528 laptop estimate", "step": "m4s3-billing"}
 {"at": "2026-12-09T19:39:57+00:00", "kind": "gpu", "micros": 706500, "note": "NVIDIA L4 0.69/h", "step": "m4s3r"}
+{"at": "2026-12-10T01:53:08+00:00", "kind": "gpu", "micros": 1578000, "note": "NVIDIA L4 0.69/h", "step": "m4s3r2"}
