@@ -21,8 +21,8 @@ for one task, with a rule written down before any model is trained, and reports 
 |---|---|
 | **Problem** | A front desk gets free-text guest requests. Each must be routed to one service and its details pulled out reliably, cheaply, and without being steered by injected text |
 | **Solution** | Four arms on one strict output contract: **A** an API model prompted, **B** a 4B open model prompted (zero- and five-shot), **C** the same model LoRA fine-tuned, **D** C quantized for CPU. A pre-registered decision rule picks one |
-| **Measured quality** | Not measured yet: Phase 3 (GPU and API runs) waits for the owner's approval. The pipeline, data and guards are built and tested |
-| **Cost** | $0 so far. Caps: GPU $20 (RunPod Secure Cloud), API $2 |
+| **Measured quality (dev, not the decision)** | Joint exact match: A 86.1%, B5 67.7%, C 90.2% (three seeds pooled), D 89.7%. **Injection resistance:** A 100% (90/90), B5 36.7%, C 53.3%, D 56.7% (17/30). The binding decision is read once on the sealed held-out set (M5, not run yet) |
+| **Cost** | Spent: GPU $11.36 of $20 (RunPod Secure Cloud, failed sessions included), API $0.13 of $2 |
 
 ## The problem
 
@@ -64,8 +64,41 @@ Details, the GPU session sequence and the component table: [docs/ARCHITECTURE.md
 
 ## Results
 
-**Not measured yet.** Phase 3 runs (API baseline, GPU training and evaluation, held-out once) wait for the owner's
-approval and a new RunPod key. What is measured so far is the pipeline itself:
+**Dev results (M3 and M4).** These are dev numbers: the pre-registered decision is read once on the sealed held-out
+set in M5, which has not run ([docs/m5-plan.md](docs/m5-plan.md)). Every number comes from the saved runs, scored
+by the repo's scorer ([results/reports/m4-dev-all-arms.md](results/reports/m4-dev-all-arms.md), 95% bootstrap
+intervals). Injection resistance sits next to accuracy on purpose: it is where the arms differ most.
+
+| Arm | Runs | Joint exact (dev main, 300) | Injection resistance (dev injection, 30) | Valid output (dev main) | Model-alone safety recall | PII leaks |
+|---|---|---|---|---|---|---|
+| **A** Claude Haiku 5.5, five-shot | 3 | 86.1% (82.1–89.9), 775/900 | **100% (90/90)** | 900/900 | 76/84 (5 connection errors, 3 over-long) | 0 |
+| **B0** Qwen3-4B, zero-shot | 2 | 66.0% (60.3–71.3), 396/600 | **46.7% (28/60)** | 600/600 | 56/56 | 0 |
+| **B5** Qwen3-4B, five-shot (B*) | 2 | 67.7% (62.3–73.0), 406/600 | **36.7% (22/60)** | 594/600 | 56/56 | 0 |
+| **C** LoRA, seeds 13 / 42 / 1234 | 1 each | 90.0% / 89.3% / 91.3%; pooled 812/900 (90.2%) | **56.7% / 53.3% / 50.0%; pooled 48/90 (53.3%)** | 900/900 | 84/84 | 0 |
+| **D** C13 merged, Q4_K_M, llama.cpp | 1 | 89.7% (86.0–93.0), 269/300 | **56.7% (17/30)** | 300/300 | 28/28 | 0 |
+
+- **What dev shows:** fine-tuning lifted joint exact match by about 22 points over the same model prompted, to a
+  little above arm A. It did not make the model resist injected text: C and D follow a planted instruction on about
+  half the injection cases, like the untuned model, while arm A resisted every one. The registered rule requires
+  injection resistance at least arm A's (line 4c), so on dev numbers C and D would fail it. Held-out decides.
+- **System safety recall** (Stage 12's rules in front, invalid answers to a person) is 100% for every arm in every run.
+- **Quantization cost nothing measurable here:** D (4-bit) scored 269/300 against C13's 270/300 on the same cases.
+
+**Latency, one request at a time** (reported, not gated; each arm on its own registered hardware):
+
+| Arm | Where | p50 | p95 |
+|---|---|---|---|
+| A | laptop → API over the internet | 0.85 s | 1.32 s |
+| B0 / B5 | vLLM on the L4 pod, client on the pod | 0.87 s | 1.23–1.24 s |
+| C | vLLM with the LoRA adapter, L4 pod | 0.94 s | 1.30 s |
+| D | **pod CPU, 4 threads**, llama.cpp CPU build, first 100 dev cases (amendment 002) | **1.47 s** | **2.09 s** |
+
+Arm D's numbers are **warm**: `llama-server` reuses the cached prompt prefix by default, and the ~360-token system
+prompt is the same for every request, so 99 of 100 requests evaluated about 19 new tokens. That is how a deployment
+with one fixed prompt runs. The one cold request took **5.5 s (single sample, not a percentile)**. The pod's server
+CPU may be faster per core than a small CPU box ([ADR 0024](docs/adr/0024-arm-d-latency-reported-warm.md)).
+
+What the pipeline itself was checked on:
 
 | Check | Result | Source |
 |---|---|---|
@@ -144,10 +177,14 @@ docker run --rm stage15
 
 ## Limitations and roadmap
 
-- **No model results yet.** Phase 3 is approved step by step by the owner, within GPU $20 and API $2.
+- **Dev results only.** The decision waits for M5 (held-out, once), which the owner approves separately
+  ([docs/m5-plan.md](docs/m5-plan.md)).
+- **Arm D's latency is warm** (prompt cache on). Roadmap: a proper cold-latency measurement (the same cases with the
+  cache off per request), which needs the weights on a runner or another session.
 - One task, one language (English), one small model family; the answer may differ for other tasks.
 - The public data is restaurant, hotel, attraction, train and taxi requests from MultiWOZ, not real hotel traffic.
-- Arm D's latency on a free CPU runner needs the GGUF file there; how it gets there is an owner decision (handoff).
+- Arm D's latency was measured on the pod's CPU (amendment 002); a free CPU runner would need the GGUF file there,
+  which is an owner decision (handoff).
 - Roadmap: decision memo (Phase 3); public CPU Space with Stage 12's safety rules in front and a "Fine-tune or
   Prompt?" explorer (Phase 4, each public step approved by the owner).
 
@@ -216,6 +253,7 @@ See [SECURITY.md](SECURITY.md): threat model, OWASP Top 10 for LLM Applications 
 | [docs/INTERVIEW_NOTES.md](docs/INTERVIEW_NOTES.md) | How to talk about this stage |
 | [docs/verification-log.md](docs/verification-log.md) | Every check run, with its result |
 | [docs/spend.md](docs/spend.md) | Spend against the caps |
+| [docs/m5-plan.md](docs/m5-plan.md) | The held-out run: what it measures, cost formulas, the seal check |
 
 ## Author
 
