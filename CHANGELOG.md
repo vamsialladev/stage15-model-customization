@@ -106,6 +106,9 @@ All notable changes to this project are documented here. The format follows
   accuracy, and arm D's latency reported warm with the cache stated and the cold request as a single sample
   (ADR 0024, owner decision O). `docs/m5-plan.md`: what M5 measures, the cost formulas and worst case, and the seal
   check; M5 not approved.
+- `scripts/decide.py`: applies the binding decision rule to the held-out scores, every line PASS or FAIL. Written,
+  tested (4 planted bugs caught) and merged before M5 (approved 2026-12-11), so the rule's application is frozen
+  before any held-out answer exists.
 - Session 3's cost from RunPod's bill: $2.71 (about 3.9 h of GPU, so the in-pod deadline ended the pod); ledger
   correction entry; M4 cap amended $8 → $8.87 from the GPU reserve for the approved re-run (owner, 2026-12-09).
 - `wait` survives runpodctl errors and laptop sleep (ADR 0021, owner, 2026-12-09): any runpodctl error is tried

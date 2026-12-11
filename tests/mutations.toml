@@ -1043,3 +1043,37 @@ file = "scripts/pod_job.py"
 find = '''            seed = st.median_seed(dev_joint) if task in ("m4", "m4s3") else json.loads('''
 replace = '''            seed = st.median_seed(dev_joint) if task in ("m4", "m4s3", "m4s3d") else json.loads('''
 tests = ["tests/test_arm_d.py"]
+
+# --- The decision driver (M5, written before any held-out answer; owner, 2026-12-11) --------------------------------
+
+[[mutation]]
+guard = "Decision driver"
+bug = "C is judged on its first seed only, not the three pooled"
+file = "scripts/decide.py"
+find = '''        "C": (list(SEEDS), twelve_month(args.training_usd, args.gpu_price, args.c_rph)),'''
+replace = '''        "C": ([SEEDS[0]], twelve_month(args.training_usd, args.gpu_price, args.c_rph)),'''
+tests = ["tests/test_decide.py"]
+
+[[mutation]]
+guard = "Decision driver"
+bug = "Seeds that answered different cases are pooled anyway"
+file = "scripts/decide.py"
+find = '''    if any(set(p) != set(out) for p in per_case):'''
+replace = '''    if False:'''
+tests = ["tests/test_decide.py"]
+
+[[mutation]]
+guard = "Decision driver"
+bug = "Arm D's cost leaves out the GPU spent training it"
+file = "scripts/decide.py"
+find = '''        "D": (["D"], twelve_month(args.training_usd, args.cpu_price, args.d_rph)),'''
+replace = '''        "D": (["D"], twelve_month(0.0, args.cpu_price, args.d_rph)),'''
+tests = ["tests/test_decide.py"]
+
+[[mutation]]
+guard = "Decision driver"
+bug = "A PII leak on dev is not counted"
+file = "scripts/decide.py"
+find = '''        leaks += summarise(rows, "pii").pii_leaks or 0'''
+replace = '''        leaks += 0'''
+tests = ["tests/test_decide.py"]

@@ -1,8 +1,12 @@
-# M5 plan: the held-out run, once (not approved yet)
+# M5 plan: the held-out run, once (approved 2026-12-11)
 
 > Stage 15 of a simulated client engagement (fictional hotel group). Public data (MultiWOZ 2.2,
-> deepset/prompt-injections) plus synthetic personal information. Written 2026-12-10 after M4; **nothing here runs
-> until the owner approves it.** Registration: `docs/preregistration.md` §5–§8 and amendments 001–002.
+> deepset/prompt-injections) plus synthetic personal information. Written 2026-12-10 after M4; **approved by the
+> owner on 2026-12-11 exactly as written**, with these conditions: held-out scored once, frozen config, no tuning after
+> seeing results; API hard stop $0.25; GPU one L4 Secure Cloud, ≤ 1.5 h, ≤ $1.04, GPU total ≤ $12.40 of $20; start
+> only after Stage 18's latency re-run has finished, with the laptop on mains; every rule line reported as measured,
+> PASS or FAIL; if anything fails mid-run, stop and report, no retry. Registration: `docs/preregistration.md` §5–§8
+> and amendments 001–002.
 
 ## 1. What M5 measures
 
@@ -90,7 +94,25 @@ Expected about **$0.69**; worst case **$1.29** ($1.04 GPU + $0.25 API).
 | Single-scoring marker `results/heldout/scored.json`, `heldout/answers/`, `heldout/scores/` | none exist |
 | Pod tasks | only `m5` names a held-out set (`steps.plan`); M4's sessions ran none |
 
-## 5. Stop rules
+## 5. How the rule is applied (frozen before any held-out answer exists)
+
+`scripts/decide.py` applies registration §8 through `s15.decision` and was merged before M5 started. Its tests and 4
+planted bugs prove it on invented data. It reads the private per-case held-out scores (paired joint-exact
+comparisons, valid output), the public held-out summaries (injection resistance, arm A's cost per request), and the
+saved dev runs re-scored from raw answers (system safety in every run, model-alone safety recall, PII leaks).
+C pools its three seeds. Cost inputs are flags:
+
+- **GPU:** $0.69/h (L4 Secure Cloud, as billed in M4).
+- **Requests per hour:** at 8 in flight, as measured in M4: B 29,501.5 (B0's run, the only B throughput
+  registered), C 27,401.1 (C13), D 2,451.1 (4 cores, one at a time).
+- **Training:** $11.3637, every GPU session before M5, failed ones included.
+- **4-vCPU price:** a public on-demand list price read on the run day, with its source recorded.
+
+The driver also prints the 4-vCPU price below which D would pass the cost line: about $0.0014 an hour at base
+volume, which no CPU server costs. So line 5 does not hinge on that choice. Every line prints PASS or FAIL. A line
+that cannot be computed is FAIL.
+
+## 6. Stop rules
 
 - One API run set and one GPU session. If either fails, stop and report. No re-run without the owner: a re-run after
   seeing held-out answers would pick the better number.
