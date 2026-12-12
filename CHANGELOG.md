@@ -114,6 +114,9 @@ All notable changes to this project are documented here. The format follows
   fail the cost line; B5 fails lines 2, 3 and 5 (`results/reports/m5-heldout.md`, the driver's output in
   `results/reports/m5-decision-driver.md`, README Results). A measurement bug in line 4c's input (the planted-label
   check is constant on held-out) is reported with the registered measure; the code fix waits for the owner.
+- Results explorer (`explorer/`, Streamlit, stored results only): 49 figures across the decision rule, held-out
+  results, injection (with the code bug shown as a bug), cost, dev results and spend; each quotes its committed file
+  word for word, checked by `registry.problems()` in the tests; an AppTest page test in CI.
 - `score_heldout.py --resummarise --reason`: rebuilds an already-scored arm's held-out summaries from its stored
   answers after an owner-approved scorer fix; no new claim, refused for an arm never scored, every rebuild logged.
 - Session 3's cost from RunPod's bill: $2.71 (about 3.9 h of GPU, so the in-pod deadline ended the pod); ledger

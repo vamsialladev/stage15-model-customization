@@ -198,6 +198,17 @@ Rebuild the data from the pinned public sources (about 210 MB download, free, no
 
 The held-out files written to that folder must match `prereg/sealed.sha256`; the real store is private.
 
+The results explorer (stored results only, every figure with a Source button quoting its committed file; no model,
+no key):
+
+```powershell
+.venv\Scripts\python.exe -m pip install -r explorer\requirements.txt
+```
+
+```powershell
+.venv\Scripts\python.exe -m streamlit run explorer\streamlit_app.py
+```
+
 macOS / Linux: use `python3.12 -m venv .venv` and `.venv/bin/python` in the same commands. Docker:
 
 ```powershell
@@ -223,8 +234,8 @@ docker run --rm stage15
 - The public data is restaurant, hotel, attraction, train and taxi requests from MultiWOZ, not real hotel traffic.
 - Arm D's latency was measured on the pod's CPU (amendment 002); a free CPU runner would need the GGUF file there,
   which is an owner decision (handoff).
-- Roadmap: decision memo (Phase 3); public CPU Space with Stage 12's safety rules in front and a "Fine-tune or
-  Prompt?" explorer (Phase 4, each public step approved by the owner).
+- Roadmap: the break-even volume measured on real traffic rather than projected; the same comparison on a second
+  task; a cold-start latency for D.
 
 ## Skills demonstrated
 
@@ -293,6 +304,7 @@ See [SECURITY.md](SECURITY.md): threat model, OWASP Top 10 for LLM Applications 
 | [docs/spend.md](docs/spend.md) | Spend against the caps |
 | [docs/m5-plan.md](docs/m5-plan.md) | The held-out run: what it measures, cost formulas, the seal check |
 | [results/reports/m5-heldout.md](results/reports/m5-heldout.md) | The held-out results, every rule line PASS or FAIL, the decision |
+| [explorer/figures.toml](explorer/figures.toml) | Every figure the results explorer shows, each with the committed file and line it quotes |
 
 ## Author
 
