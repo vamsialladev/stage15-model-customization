@@ -11,6 +11,18 @@ updates:
     schedule:
       interval: monthly
     open-pull-requests-limit: 5
+    ignore:
+      # Pinned for the published numbers (held-out run 2026-12-12, results/reports/m5-heldout.md): these exact
+      # versions need a re-measure before any bump (owner, 2026-12-12; Dependabot PRs #37-#40 closed). Only these
+      # versions are ignored, so updates (security ones included) for any other version still arrive.
+      - dependency-name: "anthropic"
+        versions: ["2.18.0"]
+      - dependency-name: "transformers"
+        versions: ["5.27.0"]
+      - dependency-name: "opentelemetry-api"
+        versions: ["1.46.1"]
+      - dependency-name: "opentelemetry-sdk"
+        versions: ["1.46.1"]
   # The results explorer's own requirements (what Streamlit Community Cloud installs for it)
   - package-ecosystem: pip
     directory: /explorer
