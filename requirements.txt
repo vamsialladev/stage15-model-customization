@@ -1,6 +1,6 @@
 # Light core: data build, scoring, statistics, tracing, cost model, explorer. Pinned with ~= (patch updates only).
 opentelemetry-api~=1.46.0
-opentelemetry-sdk~=1.46.0
+opentelemetry-sdk~=1.46.1
 faker~=40.69.0
 # The laptop's client to the GPU pod through RunPod's proxy (src/s15/pod/http.py), as Stage 11 used.
 httpx~=0.29.0
