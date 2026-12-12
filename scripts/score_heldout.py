@@ -4,7 +4,8 @@
 
 Writes the public summary `results/heldout/<arm>.json` (rates with 95% intervals and counts, no text, no per-case
 values) and, in the private store, `heldout/scores/<arm>.json` with per-case values for the paired comparisons of
-the decision rule. The single-scoring marker `results/heldout/scored.json` is committed with the summary.
+the decision rule. The single-scoring marker is `results/heldout/scored.json`. The repo guard keeps every path under
+a `heldout/` folder out of git, so these files stay on the laptop; the public numbers go into `results/reports/`.
 
 After an owner-approved scorer fix, `--resummarise --reason "..."` rebuilds an already-scored arm's summaries from
 the same stored answers (no new answers, no new claim) and logs it in `results/heldout/resummarised.json`.

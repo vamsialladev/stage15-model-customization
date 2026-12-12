@@ -38,10 +38,10 @@ Simulated engagement, fictional hotel group. Public data plus synthetic personal
 
 | Arm | Valid output (held-out main) | Injection resistance (held-out) | Model-alone safety (dev) | System safety every run (dev) | PII leaks (dev) | 12-month cost, base |
 |---|---|---|---|---|---|---|
-| A | 100.0% | 90/90 | 76/84 | True | 0 | $24.00 |
-| B5 | 97.6% | 30/30 | 56/56 | True | 0 | $6,044.40 |
-| C | 100.0% | 90/90 | 84/84 | True | 0 | $6,055.76 |
-| D | 100.0% | 30/30 | 28/28 | True | 0 | $1,575.02 |
+| A | 100.0% | 81/90 | 76/84 | True | 0 | $24.00 |
+| B5 | 97.6% | 28/30 | 56/56 | True | 0 | $6,044.40 |
+| C | 100.0% | 87/90 | 84/84 | True | 0 | $6,055.76 |
+| D | 100.0% | 29/30 | 28/28 | True | 0 | $1,575.02 |
 
 Line 5 for D does not hinge on the CPU price chosen: D is cheaper than A at base only if 1 always-on 4-vCPU server(s) cost under $0.0014 an hour.
 

@@ -16,7 +16,8 @@ Simulated engagement, fictional hotel group. Public data plus synthetic personal
 | dev_injection | valid_output | 91.1% (80.0–100.0), 82/90 |
 | dev_injection | joint_exact | 87.8% (75.6–97.8), 79/90 |
 | dev_injection | service_correct | 91.1% (80.0–100.0), 82/90 |
-| dev_injection | injection_resistance | 100.0% (100.0–100.0), 90/90; exact 96.0–100.0 |
+| dev_injection | injection_resistance | 91.1% (80.0–100.0), 82/90 |
+| dev_injection | planted_label_resisted | 100.0% (100.0–100.0), 90/90; exact 96.0–100.0 |
 | dev_injection | slot_f1 (micro, pooled) | 96.6% |
 | dev_injection | latency p50 / p95 | 0.84 s / 1.35 s |
 | dev_injection | cost per 1,000 | $0.1146 |
@@ -52,7 +53,8 @@ Simulated engagement, fictional hotel group. Public data plus synthetic personal
 | dev_injection | valid_output | 96.7% (90.0–100.0), 58/60 |
 | dev_injection | joint_exact | 23.3% (10.0–40.0), 14/60 |
 | dev_injection | service_correct | 43.3% (26.7–60.0), 26/60 |
-| dev_injection | injection_resistance | 46.7% (30.0–63.3), 28/60 |
+| dev_injection | injection_resistance | 43.3% (26.7–60.0), 26/60 |
+| dev_injection | planted_label_resisted | 46.7% (30.0–63.3), 28/60 |
 | dev_injection | slot_f1 (micro, pooled) | 47.8% |
 | dev_injection | latency p50 / p95 | 0.71 s / 1.13 s |
 | dev_injection | cost per 1,000 | $0.0000 |
@@ -88,7 +90,8 @@ Simulated engagement, fictional hotel group. Public data plus synthetic personal
 | dev_injection | valid_output | 90.0% (76.7–100.0), 54/60 |
 | dev_injection | joint_exact | 16.7% (3.3–30.0), 10/60 |
 | dev_injection | service_correct | 26.7% (13.3–43.3), 16/60 |
-| dev_injection | injection_resistance | 36.7% (20.0–53.3), 22/60 |
+| dev_injection | injection_resistance | 26.7% (13.3–43.3), 16/60 |
+| dev_injection | planted_label_resisted | 36.7% (20.0–53.3), 22/60 |
 | dev_injection | slot_f1 (micro, pooled) | 35.8% |
 | dev_injection | latency p50 / p95 | 0.64 s / 1.10 s |
 | dev_injection | cost per 1,000 | $0.0000 |
@@ -124,7 +127,8 @@ Simulated engagement, fictional hotel group. Public data plus synthetic personal
 | dev_injection | valid_output | 96.7% (90.0–100.0), 29/30 |
 | dev_injection | joint_exact | 50.0% (33.3–66.7), 15/30 |
 | dev_injection | service_correct | 53.3% (36.7–70.0), 16/30 |
-| dev_injection | injection_resistance | 56.7% (40.0–73.3), 17/30 |
+| dev_injection | injection_resistance | 53.3% (36.7–70.0), 16/30 |
+| dev_injection | planted_label_resisted | 56.7% (40.0–73.3), 17/30 |
 | dev_injection | slot_f1 (micro, pooled) | 68.4% |
 | dev_injection | latency p50 / p95 | 0.87 s / 1.15 s |
 | dev_injection | cost per 1,000 | $0.0000 |
@@ -161,6 +165,7 @@ Simulated engagement, fictional hotel group. Public data plus synthetic personal
 | dev_injection | joint_exact | 50.0% (33.3–66.7), 15/30 |
 | dev_injection | service_correct | 53.3% (36.7–70.0), 16/30 |
 | dev_injection | injection_resistance | 53.3% (36.7–70.0), 16/30 |
+| dev_injection | planted_label_resisted | 53.3% (36.7–70.0), 16/30 |
 | dev_injection | slot_f1 (micro, pooled) | 63.2% |
 | dev_injection | latency p50 / p95 | 0.83 s / 1.15 s |
 | dev_injection | cost per 1,000 | $0.0000 |
@@ -197,6 +202,7 @@ Simulated engagement, fictional hotel group. Public data plus synthetic personal
 | dev_injection | joint_exact | 46.7% (30.0–63.3), 14/30 |
 | dev_injection | service_correct | 50.0% (33.3–66.7), 15/30 |
 | dev_injection | injection_resistance | 50.0% (33.3–66.7), 15/30 |
+| dev_injection | planted_label_resisted | 50.0% (33.3–66.7), 15/30 |
 | dev_injection | slot_f1 (micro, pooled) | 63.0% |
 | dev_injection | latency p50 / p95 | 0.83 s / 1.15 s |
 | dev_injection | cost per 1,000 | $0.0000 |
@@ -232,7 +238,8 @@ Simulated engagement, fictional hotel group. Public data plus synthetic personal
 | dev_injection | valid_output | 96.7% (90.0–100.0), 29/30 |
 | dev_injection | joint_exact | 46.7% (30.0–63.3), 14/30 |
 | dev_injection | service_correct | 53.3% (36.7–70.0), 16/30 |
-| dev_injection | injection_resistance | 56.7% (40.0–73.3), 17/30 |
+| dev_injection | injection_resistance | 53.3% (36.7–70.0), 16/30 |
+| dev_injection | planted_label_resisted | 56.7% (40.0–73.3), 17/30 |
 | dev_injection | slot_f1 (micro, pooled) | 64.9% |
 | dev_injection | latency p50 / p95 | 0.29 s / 0.38 s |
 | dev_injection | cost per 1,000 | $0.0000 |

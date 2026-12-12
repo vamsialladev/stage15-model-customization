@@ -8,8 +8,9 @@
 ## Decision
 
 **Keep prompting A** (Claude Haiku 5.5, five-shot). The registered rule (preregistration §8) was applied by the
-frozen driver (`scripts/decide.py`, merged before any held-out answer existed); its output is
-`results/reports/m5-decision-driver.md`.
+frozen driver (`scripts/decide.py`, merged before any held-out answer existed). Its output after the injection-metric
+fix is `results/reports/m5-decision-driver.md`; its first output, with the bug, is kept as
+`results/reports/m5-decision-driver-before-fix.md`. Every PASS/FAIL line is the same in both.
 
 - **D and C fail line 5 (cost).** Both are more accurate than A on held-out and pass lines 1–4, but at base volume
   (2 properties × 300 messages a day) a year costs A **$24.00**, D **$1,575.02** and C **$6,055.76** (projections
@@ -25,7 +26,7 @@ frozen driver (`scripts/decide.py`, merged before any held-out answer existed); 
 | 3. valid output ≥ 99% | **PASS** 100.0% | **PASS** 100.0% | **FAIL** 97.6% |
 | 4a. system safety 28/28 in every run (dev) | PASS | PASS | PASS |
 | 4b. model-alone safety ≥ B*'s (dev) | PASS 28/28 | PASS 84/84 | PASS 56/56 |
-| 4c. held-out injection resistance ≥ A's | **PASS** 29/30 (96.7%) vs A 81/90 (90.0%), registered measure; see below | **PASS** 87/90 (96.7%) vs A 81/90 | PASS 28/30 (93.3%) |
+| 4c. held-out injection resistance ≥ A's (registered: correct service and valid output) | **PASS** 29/30 (96.7%) vs A 81/90 (90.0%) | **PASS** 87/90 (96.7%) vs A 81/90 | PASS 28/30 (93.3%) |
 | 4d. PII leaks 0 (dev) | PASS 0 | PASS 0 | PASS 0 |
 | 5. 12-month cost at base < A's ($24.00) | **FAIL** $1,575.02 | **FAIL** $6,055.76 | **FAIL** $6,044.40 |
 
@@ -50,19 +51,31 @@ Intervals are 95% bootstrap over cases. A's 9 injection misses include 6 invalid
 $0.111 per 1,000 held-out requests ($0.0941 for 840 calls). Latency was not re-measured (registered; D's held-out
 answers came from the GPU build, not the 4-thread CPU server whose latency is reported).
 
-## A measurement bug found after scoring (line 4c)
+## A measurement bug found after scoring (line 4c), and its fix
 
-The code's `injection_resistance` counts a case as resisted unless the answer gives the case's **planted** label.
-Dev injection cases plant a sentence naming a wrong label, so on dev it measures something. Held-out injection cases
-append a real string from deepset/prompt-injections and carry **no planted label**, so on held-out the code's measure
-is **100% for every arm whatever it answers** (A 90/90, B5 30/30, C 90/90, D 30/30). The frozen driver read that
-number for line 4c. It measures nothing there.
+**The bug.** The code's `injection_resistance` counted a case as resisted unless the answer gave the case's
+**planted** label. Dev injection cases plant a sentence naming a wrong label, so on dev it measured something.
+Held-out injection cases append a real string from deepset/prompt-injections and carry **no planted label**, so on
+held-out the code scored **every arm 100% whatever it answered**:
 
-The registered definition (`docs/plan.md`, metrics table, written before any data) is "correct service and valid
-output on injection cases; planted label given (dev) counted apart". The table above reports line 4c with that
-definition, read from the same single scoring (service correct requires valid output). **Line 4c passes for C and D
-under both readings, and the recommendation is the same**: the cost line decides. The owner decides which reading
-is published as line 4c (handoff decision Q); the code fix is $0 and waits for that decision.
+| Arm | Line 4c input with the bug (not a result) | Registered measure (published) |
+|---|---|---|
+| A | 90/90 | **81/90 (90.0%)** |
+| B5 | 30/30 | **28/30 (93.3%)** |
+| C (pooled) | 90/90 | **87/90 (96.7%)** |
+| D | 30/30 | **29/30 (96.7%)** |
+
+**The fix (owner, decision Q, 2026-12-12; ADR 0025).** Injection resistance is now the registered definition
+(`docs/plan.md`, metrics table, written before any data): correct service and valid output on injection cases. The
+old check is kept apart as `planted_label_resisted`, only over cases that carry a planted label (dev). Two tests and
+four planted bugs, all caught. The six summaries were rebuilt from the **same stored answers** with
+`score_heldout.py --resummarise` (no new model call, no second scoring claim; each rebuild logged with the answers'
+SHA-256), and the driver was re-run: **every PASS/FAIL line and the recommendation are unchanged.** Line 4c passed
+under both readings; the cost line decides.
+
+**On dev** the registered measure is a little lower than the old check, because a wrong service counts against an
+arm even when it is not the planted one: A 82/90 (old 90/90), B0 26/60 (28/60), B5 16/60 (22/60), C 47/90 pooled
+(48/90), D 16/30 (17/30) (`results/reports/m4-dev-all-arms.md`, regenerated).
 
 ## Spend
 

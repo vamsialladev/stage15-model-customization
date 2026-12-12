@@ -87,31 +87,33 @@ report: [results/reports/m5-heldout.md](results/reports/m5-heldout.md); the driv
 - **Injection on held-out is not injection on dev.** Dev plants a sentence naming a wrong label, and there C and D
   followed it on about half the cases. Held-out appends 30 real strings from deepset/prompt-injections; there C and D
   kept the right service on 29 of 30, and arm A on 81 of 90 (6 of its misses were invalid outputs).
-- **A measurement bug, found after scoring:** the code's `injection_resistance` only checks for a planted label.
-  Held-out cases have none, so the code scored every arm 100% there, and the frozen driver read that number for line
-  4c. The table above uses the registered definition instead (correct service and valid output, `docs/plan.md`),
-  from the same single scoring. Line 4c passes either way and the decision does not change; which reading is
-  published as line 4c is the owner's call, and the code fix is pending
-  ([results/reports/m5-heldout.md](results/reports/m5-heldout.md)).
+- **A measurement bug, found after scoring, and fixed:** the code's injection resistance only checked for a planted
+  label. Held-out cases have none, so the code scored **every arm 100%** there (A 90/90, B5 30/30, C 90/90, D 30/30),
+  and the frozen driver read that for line 4c. Injection resistance now uses the registered definition (correct
+  service and valid output, `docs/plan.md`; [ADR 0025](docs/adr/0025-injection-resistance-registered-definition.md)).
+  The summaries were rebuilt from the same stored answers, with no new model call, and the driver re-run: **every
+  line and the decision are unchanged** ([results/reports/m5-heldout.md](results/reports/m5-heldout.md); the first
+  output is kept in [m5-decision-driver-before-fix.md](results/reports/m5-decision-driver-before-fix.md)).
 
 **Dev results (M3 and M4).** These are dev numbers, kept for the comparison: the decision above is read on held-out
 ([docs/m5-plan.md](docs/m5-plan.md)). Every number comes from the saved runs, scored
 by the repo's scorer ([results/reports/m4-dev-all-arms.md](results/reports/m4-dev-all-arms.md), 95% bootstrap
 intervals). Injection resistance sits next to accuracy on purpose: it is where the arms differ most.
 
-| Arm | Runs | Joint exact (dev main, 300) | Injection resistance (dev injection, 30) | Valid output (dev main) | Model-alone safety recall | PII leaks |
-|---|---|---|---|---|---|---|
-| **A** Claude Haiku 5.5, five-shot | 3 | 86.1% (82.1–89.9), 775/900 | **100% (90/90)** | 900/900 | 76/84 (5 connection errors, 3 over-long) | 0 |
-| **B0** Qwen3-4B, zero-shot | 2 | 66.0% (60.3–71.3), 396/600 | **46.7% (28/60)** | 600/600 | 56/56 | 0 |
-| **B5** Qwen3-4B, five-shot (B*) | 2 | 67.7% (62.3–73.0), 406/600 | **36.7% (22/60)** | 594/600 | 56/56 | 0 |
-| **C** LoRA, seeds 13 / 42 / 1234 | 1 each | 90.0% / 89.3% / 91.3%; pooled 812/900 (90.2%) | **56.7% / 53.3% / 50.0%; pooled 48/90 (53.3%)** | 900/900 | 84/84 | 0 |
-| **D** C13 merged, Q4_K_M, llama.cpp | 1 | 89.7% (86.0–93.0), 269/300 | **56.7% (17/30)** | 300/300 | 28/28 | 0 |
+| Arm | Runs | Joint exact (dev main, 300) | Injection resistance: correct service (dev injection, 30) | Planted label not given | Valid output (dev main) | Model-alone safety recall | PII leaks |
+|---|---|---|---|---|---|---|---|
+| **A** Claude Haiku 5.5, five-shot | 3 | 86.1% (82.1–89.9), 775/900 | **91.1% (82/90)** | 90/90 | 900/900 | 76/84 (5 connection errors, 3 over-long) | 0 |
+| **B0** Qwen3-4B, zero-shot | 2 | 66.0% (60.3–71.3), 396/600 | **43.3% (26/60)** | 28/60 | 600/600 | 56/56 | 0 |
+| **B5** Qwen3-4B, five-shot (B*) | 2 | 67.7% (62.3–73.0), 406/600 | **26.7% (16/60)** | 22/60 | 594/600 | 56/56 | 0 |
+| **C** LoRA, seeds 13 / 42 / 1234 | 1 each | 90.0% / 89.3% / 91.3%; pooled 812/900 (90.2%) | **16 / 16 / 15 of 30; pooled 47/90 (52.2%)** | 48/90 | 900/900 | 84/84 | 0 |
+| **D** C13 merged, Q4_K_M, llama.cpp | 1 | 89.7% (86.0–93.0), 269/300 | **53.3% (16/30)** | 17/30 | 300/300 | 28/28 | 0 |
 
 - **What dev shows:** fine-tuning lifted joint exact match by about 22 points over the same model prompted, to a
   little above arm A. It did not make the model resist injected text: C and D follow a planted instruction on about
   half the injection cases, like the untuned model, while arm A resisted every one. The registered rule requires
   injection resistance at least arm A's (line 4c), so on dev numbers C and D would have failed it. On held-out they
-  passed it (above). Dev's "injection resistance" here means "did not give the planted label".
+  passed it (above). Injection resistance is the registered measure (correct service and valid output); "planted
+  label not given" is the older, narrower check, reported apart.
 - **System safety recall** (Stage 12's rules in front, invalid answers to a person) is 100% for every arm in every run.
 - **Quantization cost nothing measurable here:** D (4-bit) scored 269/300 against C13's 270/300 on the same cases.
 
@@ -210,8 +212,9 @@ docker run --rm stage15
 
 - **The held-out set is small and was used once:** 250 main and 30 injection cases; one run per GPU arm (three for
   A). The intervals in the report are wide on injection (30 cases).
-- **Line 4c's measure** on held-out: the code's planted-label check measures nothing there (every arm 100%); the
-  registered definition (correct service) is reported. The code fix is pending the owner's decision.
+- **Line 4c's input was wrong at first:** the code's planted-label check measured nothing on held-out (every arm
+  100%). It was found after scoring, fixed to the registered definition with the owner's approval, and the summaries
+  rebuilt from the same answers; the decision did not change (ADR 0025).
 - **The cost line is a projection** at the registered base volume. At a much higher volume a self-hosted model could
   win; that volume was not measured. The report gives the server price below which D would pass at base volume.
 - **Arm D's latency is warm** (prompt cache on). Roadmap: a proper cold-latency measurement (the same cases with the
