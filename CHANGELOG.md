@@ -114,6 +114,8 @@ All notable changes to this project are documented here. The format follows
   fail the cost line; B5 fails lines 2, 3 and 5 (`results/reports/m5-heldout.md`, the driver's output in
   `results/reports/m5-decision-driver.md`, README Results). A measurement bug in line 4c's input (the planted-label
   check is constant on held-out) is reported with the registered measure; the code fix waits for the owner.
+- Dependabot ignores exactly anthropic 2.18.0, transformers 5.27.0 and opentelemetry-api/-sdk 1.46.1 (PRs #37–#40
+  closed): pinned for the published numbers; a re-measure comes before any bump. Other versions still arrive.
 - Demo video, AI-narrated (1:59, Kokoro voice, labelled): `docs/video/demo-ai-voice.mp4` with its poster and
   captions, recorded from the hosted explorer; narration in `docs/VIDEO_SCRIPT.md`; README poster linking to the
   case study at vamsialla.com.
