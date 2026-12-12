@@ -30,7 +30,7 @@ provider's console is the record of what was charged; this page tracks estimates
 | M3 | Arm A on dev: (300 + 30 + 48 + 60) cases × 3 runs ≈ 1,300 calls × about 600 input and 60 output tokens | about $0.12 | $0.50 |
 | M4a | Probe: one L4 session, at most 1 h (`pod.py up --task probe`): host facts, data rebuild check, base vLLM on 5 cases, 2 training steps on the real model (measures memory and tokens per second), LoRA serving, merge. Turns the M4 estimate into a measured one. Counts inside M4's $8 | about $0.40–0.70 | 1 h × listed price |
 | M4 | In 4 sessions (ADR 0019). Sessions 1, 2a and 2b done ($4.4097). Session 3 lost (laptop asleep), billed $2.71. Re-run `m4s3r` (approved 2026-12-09, ≤ 2.5 h, ≤ $1.75, from the reserve) failed: I did not push the adapters; $0.7065. Another re-run approved (owner, decision M, 2026-12-09): one L4 Secure Cloud, ≤ 2.5 h, ≤ $1.75, only after the $0 fix (ADR 0022) is merged on green; if it fails for any reason, stop (no retries without the owner). That re-run, `m4s3r2`, measured C dev ×3, C throughput and the merge, but not arm D (CUDA check failed, CPU fallback too slow); $1.5780. M4 so far **$9.4042**; stopped for the owner. Arm-D-only session `m4s3d` approved (owner, decision N, 2026-12-10): one L4 Secure Cloud, ≤ 1 h, ≤ $0.69, after the $0 fix (ADR 0023) is merged on green. First create refused (no stock, $0.0004 recorded); `m4s3d-2` measured arm D dev and latency, $0.2001. **M4 done: $9.6047** of $10.27 | about $0.46 planned (about 40 min; arm D's latency on 4 CPU cores, 100 cases, is the unmeasured part: 10–16 s a case assumed) | **$10.27** (third amendment) |
-| M5 | Held-out once: A (API, 3 runs, 840 calls), B5/C ×3/D (GPU, one L4 session). Plan with formulas: `docs/m5-plan.md` (2026-12-10); not approved | about $0.60 GPU (worst $1.04 at ≤ 1.5 h), $0.09 API (worst $0.14; stop at $0.25) | $4 GPU, $0.50 API (registered); asked: $1.04 GPU, $0.25 API |
+| M5 | Held-out once: A (API, 3 runs, 840 calls), B5/C ×3/D (GPU, one L4 session). Plan with formulas: `docs/m5-plan.md` (2026-12-10); **approved by the owner 2026-12-11** (API stop amended to $0.30, below) | about $0.60 GPU (worst $1.04 at ≤ 1.5 h), $0.09 API (worst $0.2979 by the run script's byte-count guard) | $4 GPU, $0.50 API (registered); approved: $1.04 GPU, **$0.30 API** |
 | Reserve | Re-runs of killed or flagged sessions only | | GPU **$4.85** (was $8; $1.75, $0.71 and $0.69 moved to M4), API $1 |
 
 **Amendment to the M4 cap (owner, 2026-12-09).** Session 3 was lost because the laptop slept and hibernated
@@ -51,3 +51,11 @@ After the $0 fix (ADR 0023), the owner approved one arm-D-only session, `m4s3d`:
 ≤ $0.69. The M4 cap rises from $9.58 to **$10.27** ($9.58 + $0.69, from the reserve); the reserve falls from $5.54 to
 $4.85. GPU total must stay at or under **$11.85** of $20 ($11.1632 + $0.69). If arm D fails again, it stops there: no
 more GPU without the owner.
+
+**Amendment to M5's API stop (owner, 2026-12-11, before any held-out call).** The approved plan gave arm A a $0.25
+hard stop. Its dry run (`run_arm.py --run-id m5-A --heldout --runs 3 --budget-usd 0.25 --dry-run`) printed a worst
+case of **$0.2979** for the 840 calls, so the real run would have been refused before any call. The guard counts one
+token per prompt **byte**, plus 50 per message and the full answer cap: a deliberate upper bound about 3–4× the real
+token count. The plan's $0.14 worst case was token-based and too low. The owner approved option (a): arm A's hard stop
+is **$0.30**, the guard's own bound, with no code change. Expected spend stays about $0.09; the API total stays at or
+under **$0.43** of $2 ($0.1335 + $0.30).

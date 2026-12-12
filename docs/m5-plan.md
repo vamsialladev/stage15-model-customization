@@ -7,6 +7,12 @@
 > only after Stage 18's latency re-run has finished, with the laptop on mains; every rule line reported as measured,
 > PASS or FAIL; if anything fails mid-run, stop and report, no retry. Registration: `docs/preregistration.md` §5–§8
 > and amendments 001–002.
+>
+> **Amendment (owner, 2026-12-11, before any held-out call):** arm A's hard stop is **$0.30**, not $0.25. The run
+> script's guard refused the $0.25 budget before any call: it counts one token per prompt **byte** (plus 50 per message
+> and the full answer cap), a deliberate upper bound about 3–4× the real token count, and its worst case for the 840
+> calls is **$0.2979**. This plan's $0.14 worst case was token-based and too low. Expected spend is unchanged (about
+> $0.09); no code changed; API total stays at or under $0.43 of $2. Worst case together: $1.34 ($1.04 GPU + $0.30 API).
 
 ## 1. What M5 measures
 
@@ -54,7 +60,8 @@ held-out run is still the test: the registration decides on held-out, and dev is
 - **Worst case:** 840 × (971 × $0.10 + 128 × $0.50) / 10⁶ = 840 × $0.000161 ≈ **$0.14**. 971 is the longest dev prompt
   seen and 128 is the answer cap. Held-out injection prompts could be longer, so the run also gets a hard stop:
   `--budget-usd 0.25`.
-- **Cap asked for:** **$0.25** (inside M5's registered $0.50 and the $2 API total; API so far $0.1335).
+- **Cap asked for:** **$0.25** (inside M5's registered $0.50 and the $2 API total; API so far $0.1335). **Amended to
+  $0.30** (see the amendment at the top): the run script's byte-count guard puts the worst case at $0.2979.
 
 ### GPU (one L4 Secure Cloud, $0.69/h listed on 2026-12-10)
 
