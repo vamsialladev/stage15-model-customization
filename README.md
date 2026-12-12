@@ -15,6 +15,10 @@ for one task, with a rule written down before any model is trained, and reports 
 
 <!-- DEMO-VIDEO -->
 
+**Try it live:** [results explorer](https://stage15-model-customization.streamlit.app). It shows stored results only:
+every figure has a Source button quoting its committed file, and it calls no model. Free hosting, so it may take about
+30 s to wake.
+
 ## At a glance
 
 | | |

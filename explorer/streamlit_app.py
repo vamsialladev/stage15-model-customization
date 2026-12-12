@@ -86,7 +86,8 @@ def overview_tab(figures: list[rx.Figure]) -> None:
     for column, (figure_id, short) in zip(columns, OVERVIEW.items(), strict=True):
         figure = lookup[figure_id]
         with column:
-            st.metric(short, figure.value, help=figure.label)
+            # Text, not st.metric: a metric cuts long values ("638/750, 85.1% (80.5–89.3)") off at any width.
+            st.markdown(f"{short}  \n### {figure.value}")
             st.markdown(badge(figure.verdict))
             source_button(figure, f"overview-{figure.id}")
     st.markdown(
