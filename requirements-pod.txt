@@ -1,7 +1,7 @@
 # Installed on the GPU pod on top of the pinned vLLM image (amendment 002), with the image's own torch,
 # transformers, tokenizers, safetensors and vLLM held fixed (pip -c): pip fails rather than replacing them.
 peft~=0.22.0
-opentelemetry-api~=1.46.0
+opentelemetry-api~=1.46.1
 opentelemetry-sdk~=1.46.0
 faker~=40.69.0
 pyarrow~=26.0.1
