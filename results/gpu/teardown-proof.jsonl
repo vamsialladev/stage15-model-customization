@@ -37,3 +37,6 @@
 {"at_utc": "2026-12-10T21:45:44+00:00", "clean": false, "network_volumes": 0, "pods": [{"costPerHr": 0.69, "desiredStatus": "RUNNING", "gpuCount": 1, "id": "f92jors1lrz0as", "imageName": "vllm/vllm-openai@sha256:20fdb089454afbb324efa4110a2c025ff7b27cc1a086e07aa580b18df8ad1ce1", "name": "s15-m4s3d-2"}]}
 {"at_utc": "2026-12-10T21:55:20+00:00", "clean": true, "network_volumes": 0, "pods": []}
 {"at_utc": "2026-12-10T21:55:23+00:00", "clean": true, "network_volumes": 0, "pods": []}
+{"at_utc": "2026-12-12T03:40:54+00:00", "clean": true, "network_volumes": 0, "pods": []}
+{"at_utc": "2026-12-12T04:29:40+00:00", "clean": true, "network_volumes": 0, "pods": []}
+{"at_utc": "2026-12-12T04:29:42+00:00", "clean": true, "network_volumes": 0, "pods": []}
