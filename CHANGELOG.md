@@ -114,6 +114,8 @@ All notable changes to this project are documented here. The format follows
   fail the cost line; B5 fails lines 2, 3 and 5 (`results/reports/m5-heldout.md`, the driver's output in
   `results/reports/m5-decision-driver.md`, README Results). A measurement bug in line 4c's input (the planted-label
   check is constant on held-out) is reported with the registered measure; the code fix waits for the owner.
+- `score_heldout.py --resummarise --reason`: rebuilds an already-scored arm's held-out summaries from its stored
+  answers after an owner-approved scorer fix; no new claim, refused for an arm never scored, every rebuild logged.
 - Session 3's cost from RunPod's bill: $2.71 (about 3.9 h of GPU, so the in-pod deadline ended the pod); ledger
   correction entry; M4 cap amended $8 → $8.87 from the GPU reserve for the approved re-run (owner, 2026-12-09).
 - `wait` survives runpodctl errors and laptop sleep (ADR 0021, owner, 2026-12-09): any runpodctl error is tried
@@ -138,6 +140,10 @@ All notable changes to this project are documented here. The format follows
 
 ### Fixed
 
+- Injection resistance now uses the registered definition, correct service and valid output (decision Q, ADR 0025).
+  The old planted-label check is kept apart as `planted_label_resisted`. Held-out line 4c: A 81/90, B5 28/30,
+  C 87/90, D 29/30 (the bug had scored every arm 100%); dev: A 82/90, D 16/30. Every PASS/FAIL line and the
+  decision are unchanged.
 - The network-guard test accepted any `OSError`, so it would have passed with the guard removed; it now requires
   the guard's own error.
 - A pod-job test compared a count that was always 0; it now checks a non-zero count.

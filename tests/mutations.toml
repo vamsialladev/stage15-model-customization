@@ -753,6 +753,42 @@ tests = ["tests/test_eval_scripts.py"]
 
 [[mutation]]
 guard = "Held-out seal"
+bug = "A re-summary works for an arm that was never scored (a back door to a first scoring)"
+file = "scripts/score_heldout.py"
+find = '''    if arm not in scored:
+        raise seal.SealError(f"arm {arm!r} was never scored; score it once first")'''
+replace = '''    if False:
+        raise seal.SealError(f"arm {arm!r} was never scored; score it once first")'''
+tests = ["tests/test_eval_scripts.py"]
+
+[[mutation]]
+guard = "Held-out seal"
+bug = "A re-summary is not logged"
+file = "scripts/score_heldout.py"
+find = '''    log.write_text(json.dumps(entries, indent=2, sort_keys=True) + "\n", encoding="utf-8", newline="\n")'''
+replace = '''    pass'''
+tests = ["tests/test_eval_scripts.py"]
+
+[[mutation]]
+guard = "Injection metric"
+bug = "Injection resistance only checks for a planted label, so a held-out case (none planted) always counts as resisted (the M5 bug)"
+file = "src/s15/evaluation.py"
+find = '''metrics["injection_resistance"] = metric("injection_resistance", per_case(rows, "service_correct"))'''
+replace = '''metrics["injection_resistance"] = metric("injection_resistance", {r["case_id"]: [0.0 if r["planted_label"] else 1.0] for r in rows})'''
+tests = ["tests/test_eval_scripts.py"]
+
+[[mutation]]
+guard = "Injection metric"
+bug = "Cases with no planted label are counted in the planted-label measure"
+file = "src/s15/runner.py"
+find = '''    if case.get("planted") is not None:
+        # Only cases'''
+replace = '''    if True:
+        # Only cases'''
+tests = ["tests/test_eval_scripts.py"]
+
+[[mutation]]
+guard = "Held-out seal"
 bug = "Per-case held-out values go into the public summary"
 file = "scripts/score_heldout.py"
 find = '''    public: dict = {"arm": arm, "note": "Held-out, scored once. Simulated engagement; public data.", "sets": {}}
