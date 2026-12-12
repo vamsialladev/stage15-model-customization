@@ -14,6 +14,11 @@ for one task, with a rule written down before any model is trained, and reports 
 > phones, emails), clearly labelled. No real hotel, guests or clients.
 
 <!-- DEMO-VIDEO -->
+<!-- AI-NARRATED-DEMO:START -->
+<a href="https://vamsialla.com/projects/model-customization.html#demo"><img src="docs/video/demo-ai-voice.jpg" alt="Demo video, AI-narrated: the Stage 15 results explorer showing the held-out results scored once (the fine-tuned model most accurate), each line of the pre-registered decision rule, the cost line it fails, a Source popover quoting the report, the recommendation to keep prompting the API model, the injection-measure bug found after scoring, the indicative CPU price and the stage's spend" width="720"></a>
+
+**Demo video (1:59, AI-narrated):** [watch it with sound on vamsialla.com](https://vamsialla.com/projects/model-customization.html#demo) (GitHub can't play MP4 files from a repo) · [download the MP4](docs/video/demo-ai-voice.mp4) · captions burned in ([text](docs/video/demo-ai-voice.srt)). The narrator is an AI voice (Kokoro); my own-voice version will replace it.
+<!-- AI-NARRATED-DEMO:END -->
 
 **Try it live:** [results explorer](https://stage15-model-customization.streamlit.app). It shows stored results only:
 every figure has a Source button quoting its committed file, and it calls no model. Free hosting, so it may take about
