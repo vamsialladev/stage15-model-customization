@@ -109,6 +109,11 @@ All notable changes to this project are documented here. The format follows
 - `scripts/decide.py`: applies the binding decision rule to the held-out scores, every line PASS or FAIL. Written,
   tested (4 planted bugs caught) and merged before M5 (approved 2026-12-11), so the rule's application is frozen
   before any held-out answer exists.
+- M5, the held-out run, once (2026-12-12 UTC): arm A 3 runs ($0.0941, stop $0.30 by amendment), one L4 session
+  `m5` ($0.4422, teardown proof), each arm scored once. **Decision: keep prompting A**: C and D pass lines 1–4 and
+  fail the cost line; B5 fails lines 2, 3 and 5 (`results/reports/m5-heldout.md`, the driver's output in
+  `results/reports/m5-decision-driver.md`, README Results). A measurement bug in line 4c's input (the planted-label
+  check is constant on held-out) is reported with the registered measure; the code fix waits for the owner.
 - Session 3's cost from RunPod's bill: $2.71 (about 3.9 h of GPU, so the in-pod deadline ended the pod); ledger
   correction entry; M4 cap amended $8 → $8.87 from the GPU reserve for the approved re-run (owner, 2026-12-09).
 - `wait` survives runpodctl errors and laptop sleep (ADR 0021, owner, 2026-12-09): any runpodctl error is tried

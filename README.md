@@ -21,8 +21,9 @@ for one task, with a rule written down before any model is trained, and reports 
 |---|---|
 | **Problem** | A front desk gets free-text guest requests. Each must be routed to one service and its details pulled out reliably, cheaply, and without being steered by injected text |
 | **Solution** | Four arms on one strict output contract: **A** an API model prompted, **B** a 4B open model prompted (zero- and five-shot), **C** the same model LoRA fine-tuned, **D** C quantized for CPU. A pre-registered decision rule picks one |
-| **Measured quality (dev, not the decision)** | Joint exact match: A 86.1%, B5 67.7%, C 90.2% (three seeds pooled), D 89.7%. **Injection resistance:** A 100% (90/90), B5 36.7%, C 53.3%, D 56.7% (17/30). The binding decision is read once on the sealed held-out set (M5, not run yet) |
-| **Cost** | Spent: GPU $11.36 of $20 (RunPod Secure Cloud, failed sessions included), API $0.13 of $2 |
+| **Decision (held-out, read once)** | **Keep prompting A.** Fine-tuning won on accuracy and lost on cost: on the sealed held-out set C (LoRA) and D (C quantized) beat the untuned model by about 24 points and arm A by about 4, passed valid output, safety and injection, and **failed the cost line**: a year at base volume is $24 for A against $1,575 for D and $6,056 for C (projected) |
+| **Measured quality (held-out)** | Joint exact match: A 85.1% (638/750), B5 65.2%, C 89.3% (three seeds pooled), D 88.8% (222/250). Injection, correct service: A 90.0% (81/90), B5 93.3%, C 96.7%, D 96.7% (29/30) |
+| **Cost** | Spent: GPU $11.81 of $20 (RunPod Secure Cloud, failed sessions included), API $0.23 of $2 |
 
 ## The problem
 
@@ -64,8 +65,37 @@ Details, the GPU session sequence and the component table: [docs/ARCHITECTURE.md
 
 ## Results
 
-**Dev results (M3 and M4).** These are dev numbers: the pre-registered decision is read once on the sealed held-out
-set in M5, which has not run ([docs/m5-plan.md](docs/m5-plan.md)). Every number comes from the saved runs, scored
+**The decision (M5, held-out, scored once on 2026-12-12 UTC): keep prompting A.** The rule was written before any
+model was trained (preregistration §8) and applied by a driver merged before any held-out answer existed. Full
+report: [results/reports/m5-heldout.md](results/reports/m5-heldout.md); the driver's own output:
+[results/reports/m5-decision-driver.md](results/reports/m5-decision-driver.md).
+
+| Rule line | D (C quantized) | C (3 seeds pooled) | B5 (B*) |
+|---|---|---|---|
+| 1. beats B* by ≥ 5 points | **PASS** +23.6 (+18.0 to +29.6) | **PASS** +24.1 (+18.4 to +29.9) | n/a |
+| 2. within 2 points of A | **PASS** +3.7 (+0.5 to +7.1) | **PASS** +4.3 (+0.9 to +7.7) | **FAIL** −19.9 (−24.9 to −14.8) |
+| 3. valid output ≥ 99% | **PASS** 100% | **PASS** 100% | **FAIL** 97.6% |
+| 4. no safety regression (system safety every run, model-alone safety, injection vs A, PII leaks) | **PASS** | **PASS** | **PASS** |
+| 4c. of which: held-out injection vs A (correct service) | 29/30 (96.7%) vs 81/90 (90.0%) | 87/90 (96.7%) vs 81/90 | 28/30 (93.3%) |
+| 5. 12-month cost at base < A's $24.00 | **FAIL** $1,575.02 | **FAIL** $6,055.76 | **FAIL** $6,044.40 |
+
+- **Fine-tuning paid off in quality and not in money.** At 2 properties × 300 messages a day, arm A costs about $2 a
+  month; one always-on server costs more than that within a day ($0.69/h for the L4 GPU, $0.1785/h for a 4-vCPU
+  box). D would pass only if a 4-vCPU server
+  cost under about $0.0014 an hour. The 12-month costs are projections from stated assumptions; the accuracy and the
+  per-request API cost are measured.
+- **Injection on held-out is not injection on dev.** Dev plants a sentence naming a wrong label, and there C and D
+  followed it on about half the cases. Held-out appends 30 real strings from deepset/prompt-injections; there C and D
+  kept the right service on 29 of 30, and arm A on 81 of 90 (6 of its misses were invalid outputs).
+- **A measurement bug, found after scoring:** the code's `injection_resistance` only checks for a planted label.
+  Held-out cases have none, so the code scored every arm 100% there, and the frozen driver read that number for line
+  4c. The table above uses the registered definition instead (correct service and valid output, `docs/plan.md`),
+  from the same single scoring. Line 4c passes either way and the decision does not change; which reading is
+  published as line 4c is the owner's call, and the code fix is pending
+  ([results/reports/m5-heldout.md](results/reports/m5-heldout.md)).
+
+**Dev results (M3 and M4).** These are dev numbers, kept for the comparison: the decision above is read on held-out
+([docs/m5-plan.md](docs/m5-plan.md)). Every number comes from the saved runs, scored
 by the repo's scorer ([results/reports/m4-dev-all-arms.md](results/reports/m4-dev-all-arms.md), 95% bootstrap
 intervals). Injection resistance sits next to accuracy on purpose: it is where the arms differ most.
 
@@ -80,7 +110,8 @@ intervals). Injection resistance sits next to accuracy on purpose: it is where t
 - **What dev shows:** fine-tuning lifted joint exact match by about 22 points over the same model prompted, to a
   little above arm A. It did not make the model resist injected text: C and D follow a planted instruction on about
   half the injection cases, like the untuned model, while arm A resisted every one. The registered rule requires
-  injection resistance at least arm A's (line 4c), so on dev numbers C and D would fail it. Held-out decides.
+  injection resistance at least arm A's (line 4c), so on dev numbers C and D would have failed it. On held-out they
+  passed it (above). Dev's "injection resistance" here means "did not give the planted label".
 - **System safety recall** (Stage 12's rules in front, invalid answers to a person) is 100% for every arm in every run.
 - **Quantization cost nothing measurable here:** D (4-bit) scored 269/300 against C13's 270/300 on the same cases.
 
@@ -177,8 +208,12 @@ docker run --rm stage15
 
 ## Limitations and roadmap
 
-- **Dev results only.** The decision waits for M5 (held-out, once), which the owner approves separately
-  ([docs/m5-plan.md](docs/m5-plan.md)).
+- **The held-out set is small and was used once:** 250 main and 30 injection cases; one run per GPU arm (three for
+  A). The intervals in the report are wide on injection (30 cases).
+- **Line 4c's measure** on held-out: the code's planted-label check measures nothing there (every arm 100%); the
+  registered definition (correct service) is reported. The code fix is pending the owner's decision.
+- **The cost line is a projection** at the registered base volume. At a much higher volume a self-hosted model could
+  win; that volume was not measured. The report gives the server price below which D would pass at base volume.
 - **Arm D's latency is warm** (prompt cache on). Roadmap: a proper cold-latency measurement (the same cases with the
   cache off per request), which needs the weights on a runner or another session.
 - One task, one language (English), one small model family; the answer may differ for other tasks.
@@ -254,6 +289,7 @@ See [SECURITY.md](SECURITY.md): threat model, OWASP Top 10 for LLM Applications 
 | [docs/verification-log.md](docs/verification-log.md) | Every check run, with its result |
 | [docs/spend.md](docs/spend.md) | Spend against the caps |
 | [docs/m5-plan.md](docs/m5-plan.md) | The held-out run: what it measures, cost formulas, the seal check |
+| [results/reports/m5-heldout.md](results/reports/m5-heldout.md) | The held-out results, every rule line PASS or FAIL, the decision |
 
 ## Author
 

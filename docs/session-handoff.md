@@ -1,6 +1,6 @@
 # Session handoff
 
-> Stage 15 of a simulated hotel-group engagement. Updated 2026-12-10.
+> Stage 15 of a simulated hotel-group engagement. Updated 2026-12-12.
 
 > **Open the next Stage 15 session in `C:\projects\project1\stage15-model-customization`, not the parent folder.**
 > Claude Code loads `.claude/settings.json` (the hook that blocks sed, awk and heredocs, ADR 0019) only from the
@@ -16,6 +16,8 @@
 | 3 | **Base model** Qwen3-4B-Instruct-2507 (Apache-2.0), ADR 0001. Alternative: Phi-4-mini (MIT) | Keep Qwen3-4B | Shapes everything after |
 | 4 | **Volumes for the cost line** (an assumption): 100 / 300 / 1,000 guest messages per property per day; decision at 2 properties, base | Keep, and read the break-even volume in the memo rather than the scenario | Business assumption |
 | 5 | **Phase 3 approval**: M3 API baseline ≤ $0.50, M4 GPU ≤ $8 (starting with a ≤ 1 h probe, about $0.40–0.70), M5 held-out ≤ $4 GPU + $0.50 API, inside GPU $20 / API $2 | Approve M3 and the M4 probe first. Then set three keys with the hidden-prompt script (`RUNPOD_API_KEY`, `S15_POD_TOKEN -Generate`, `ANTHROPIC_API_KEY`); I fetch the pinned `runpodctl`, run `pod.py preflight`, and start nothing else | Spend |
+| Q | **Line 4c's measure on held-out** (verification row 109). The code's injection resistance only checks for a planted label; held-out cases have none, so it scored every arm 100%. The registered definition (`docs/plan.md`: correct service and valid output) gives A 81/90, C 87/90, D 29/30. Line 4c passes either way; the decision (keep prompting A, cost line) does not change | **Publish line 4c with the registered definition** (as the README and `results/reports/m5-heldout.md` already do), keep the code's 100% visible as the bug it is, and approve a $0 code fix: on cases with no planted label, injection resistance = correct service and valid output, with a test and a planted bug. No re-scoring: the fix applies to the summaries already scored | Changing how a metric is read after seeing results needs your call, even when it matches the registration |
+| R | **Publishing** (Stage 17/18 pattern: public snapshot repo, Explorer, case study, AI-narrated video) | Start after decision Q, so the published line 4c is the one you approve | New public things |
 | 7 | **Teardown backstop.** RunPod has no time-to-live on a pod; the watchdog runs on your laptop and holds it awake. If the laptop is off at the deadline, the pod bills until the next `down` | Accept for sessions ≤ 4 h that I start while you are reachable; check RunPod's billing page after each session | Spend risk |
 
 ## Status in one line
@@ -55,14 +57,18 @@ CPU threads p50 1.47 s, p95 2.09 s with llama-server's default prompt cache (col
 0 volumes; $0.2001. **M4's sessions are done.** Decision O approved 2026-12-10: D's latency reported warm with the
 cache stated and the cold request as a single sample (ADR 0024); injection resistance shown next to accuracy for
 every arm (README Results: A 90/90, B5 22/60, C 48/90, D 17/30 on dev). M5 plan written (decision P), **approved
-2026-12-11** as written; the decision driver `scripts/decide.py` merged before any held-out answer; M5 starts after
-Stage 18's latency re-run has finished, on mains power.
-Spend in the ledger: **GPU $11.3637 of $20 (M4 $9.6047 of $10.27), API $0.1335 of $2**.
+2026-12-11** as written; the decision driver `scripts/decide.py` merged before any held-out answer. Arm A's stop
+amended to $0.30 (PR #33). **M5 done (2026-12-12 UTC):** arm A $0.0941, GPU session `m5` $0.4422 (exit 0, proof
+0 pods, 0 volumes), each arm scored once. **Decision: keep prompting A.** D and C pass lines 1–4 (held-out joint
+exact 88.8% and 89.3% against A's 85.1% and B5's 65.2%) and fail line 5 (cost); B5 fails lines 2, 3, 5. A measurement
+bug in line 4c's input found after scoring (decision Q); the outcome is the same either way. Publishing waits for Q.
+Spend in the ledger: **GPU $11.8059 of $20 (M5 $0.4422), API $0.2275 of $2**.
 
 ## Done
 
 | Date | What |
 |---|---|
+| 2026-12-12 | M5 run as approved (verification rows 106–109): arm A once ($0.0941), one L4 session `m5` ($0.4422, exit 0, teardown proof), each arm scored once, the frozen driver applied: **keep prompting A** (C and D fail the cost line). Held-out answers and scores in the private store only; summaries in `results/reports/m5-heldout.md` and the README, every rule line PASS or FAIL. Line 4c's measurement bug found and reported (decision Q) |
 | 2026-12-11 | Owner (amendment, option a, 2026-12-11): arm A's held-out hard stop is **$0.30**, not $0.25, with no code change. The run script's guard refused $0.25 before any call: it counts one token per prompt byte, a 3–4× upper bound, and put the 840 calls' worst case at $0.2979 (verification row 105). API total stays at or under $0.43 of $2. Then M5 continues as approved |
 | 2026-12-11 | Owner (decision P, M5 approved 2026-12-11) exactly as in `docs/m5-plan.md`: held-out scored once, frozen config, no tuning after seeing results; API hard stop $0.25; GPU one L4 Secure Cloud ≤ 1.5 h, ≤ $1.04, all safeguards, teardown proof, GPU total ≤ $12.40 of $20; start only after Stage 18's latency re-run has finished, laptop on mains (pause on battery); every registered rule line reported as measured, PASS or FAIL, injection resistance against A included, FAILs shown plainly in the README and case study; stop and report on any failure, no retry; then publish like Stages 17/18 (public snapshot, Explorer, case study, AI-narrated video). Decision driver written and merged first |
 | 2026-12-10 | Owner (decision O, approved 2026-12-10): arm D's CPU latency reported warm (prompt cache on, llama-server's default) as p50 1.47 s / p95 2.09 s on 4 threads, the cache stated plainly, the one cold request (5.5 s) labelled "single sample, not a percentile"; roadmap: a proper cold-latency measurement (ADR 0024). Arm D's injection resistance (17/30) shown next to its accuracy, compared with every arm (README Results). M5 plan with the cost formula and worst case written, and the seal checked (decision P); M5 not approved, waiting |
