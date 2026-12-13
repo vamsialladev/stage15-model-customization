@@ -15,8 +15,11 @@ updates:
       # Pinned for the published numbers (held-out run 2026-12-12, results/reports/m5-heldout.md): these exact
       # versions need a re-measure before any bump (owner, 2026-12-12; Dependabot PRs #37-#40 closed). Only these
       # versions are ignored, so updates (security ones included) for any other version still arrive.
+      # Exception, anthropic (owner, 2026-12-13): Stage 15 is a frozen experiment and arm A's adapter is
+      # tested with a fake client only, so every anthropic SDK update is ignored here (#46 closed). This
+      # also mutes Dependabot PRs for anthropic security fixes; alerts still show on the Security tab.
+      # A re-measure would remove this entry first.
       - dependency-name: "anthropic"
-        versions: ["2.18.0"]
       - dependency-name: "transformers"
         versions: ["5.27.0"]
       - dependency-name: "opentelemetry-api"
