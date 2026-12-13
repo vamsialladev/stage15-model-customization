@@ -147,7 +147,7 @@ What the pipeline itself was checked on:
 | Stage 12's dev cases rebuilt from MultiWOZ | identical bytes (SHA-256 `a1fd31d1…`) | `scripts/build_data.py`, verification log row 10 |
 | Contamination removed from training | 195 rows (167 exact, 28 near-duplicate) | `results/provenance/data-manifest.json` |
 | Case sets | train 6,467 · train-dev 809 · dev 300 + 30 injection · PII 60 · safety 48 · held-out 250 + 30 injection (sealed) | manifest |
-| Unit and integration tests | all pass, 97% coverage (core package) | CI "Tests" |
+| Unit and integration tests | 294 (292 pass, 2 skip), 98% coverage (core package) | CI "Tests" (run 49054193546, 2026-12-13) |
 | CPU smoke training (tiny model) | trains, loss falls, answers through the real runner, merges | CI "Smoke train (CPU)" |
 | Planted bugs | every guard's planted bug caught | CI "Planted-bug proofs" |
 
@@ -302,7 +302,7 @@ See [SECURITY.md](SECURITY.md): threat model, OWASP Top 10 for LLM Applications 
 | [docs/plan.md](docs/plan.md) | Plan, milestones, caps, risks |
 | [docs/preregistration.md](docs/preregistration.md) | Registered model, settings, metrics, statistics and the binding decision rule |
 | [prereg/](prereg/) | Amendments (pinned) |
-| [docs/adr/](docs/adr/) | Architecture decision records 0001–0014 |
+| [docs/adr/](docs/adr/) | Architecture decision records 0001–0025 |
 | [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) | Diagrams and components |
 | [docs/data-card.md](docs/data-card.md) | Sources, licences, splits, synthetic data |
 | [docs/model-card.md](docs/model-card.md) | The fine-tuned model (filled after Phase 3) |
