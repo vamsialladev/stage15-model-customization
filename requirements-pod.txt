@@ -3,5 +3,5 @@
 peft~=0.22.0
 opentelemetry-api~=1.46.0
 opentelemetry-sdk~=1.46.0
-faker~=40.69.0
+faker~=40.83.0
 pyarrow~=26.0.1
